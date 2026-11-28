@@ -14,7 +14,7 @@ import {
   ticketHtml, titleHtml, backHtml, skinTrio, itemArt, ROAD, nextUnlock, reactionsInPack, phrasesInPack, xpForLevel, type ItemKind,
 } from './catalog';
 
-const VERSION = '2.6.9';
+const VERSION = '2.6.10';
 const REPORT_REASONS = ['Offensive name', 'Spam in chat', 'Stalling or quitting', 'Other'];
 // Contact us / privacy policy address. Put your support email here before launch.
 const SUPPORT_EMAIL = 'support@rps10.online';
@@ -62,7 +62,7 @@ document.querySelectorAll<HTMLElement>('[data-icon]').forEach(el => { el.innerHT
 let conn: DbConnection;
 let ready = false;         // first data has arrived
 let me: any = null;        // my profile, from the my_player view
-let G: any = null;         // current game state, built from the my_game / my_hand / my_log views
+let G: any = null;         // current game state, built from the my_match / my_match_hand / my_match_log views
 let dismissed: string | null = null; // a finished game whose end screen was closed
 let overlay: 'auth' | 'tut' | null = null; // a screen the player opened themselves
 let pendingQueue = false;  // go straight into the queue once the account exists

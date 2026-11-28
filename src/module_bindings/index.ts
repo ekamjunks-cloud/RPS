@@ -124,14 +124,10 @@ import DailyStatsRow from "./daily_stats_table";
 import FriendsBoardRow from "./friends_board_table";
 import LeaderboardRow from "./leaderboard_table";
 import MyAchievementsRow from "./my_achievements_table";
-import MyChatRow from "./my_chat_table";
 import MyFriendsRow from "./my_friends_table";
-import MyGameRow from "./my_game_table";
-import MyHandRow from "./my_hand_table";
 import MyHistoryRow from "./my_history_table";
 import MyInvitesRow from "./my_invites_table";
 import MyItemsRow from "./my_items_table";
-import MyLogRow from "./my_log_table";
 import MyMatchRow from "./my_match_table";
 import MyMatchChatRow from "./my_match_chat_table";
 import MyMatchHandRow from "./my_match_hand_table";
@@ -300,13 +296,6 @@ const tablesSchema = __schema({
     constraints: [
     ],
   }, MyAchievementsRow),
-  myChat: __table({
-    name: 'my_chat',
-    indexes: [
-    ],
-    constraints: [
-    ],
-  }, MyChatRow),
   myFriends: __table({
     name: 'my_friends',
     indexes: [
@@ -314,20 +303,6 @@ const tablesSchema = __schema({
     constraints: [
     ],
   }, MyFriendsRow),
-  myGame: __table({
-    name: 'my_game',
-    indexes: [
-    ],
-    constraints: [
-    ],
-  }, MyGameRow),
-  myHand: __table({
-    name: 'my_hand',
-    indexes: [
-    ],
-    constraints: [
-    ],
-  }, MyHandRow),
   myHistory: __table({
     name: 'my_history',
     indexes: [
@@ -349,13 +324,6 @@ const tablesSchema = __schema({
     constraints: [
     ],
   }, MyItemsRow),
-  myLog: __table({
-    name: 'my_log',
-    indexes: [
-    ],
-    constraints: [
-    ],
-  }, MyLogRow),
   myMatch: __table({
     name: 'my_match',
     indexes: [

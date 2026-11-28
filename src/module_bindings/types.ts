@@ -741,17 +741,8 @@ export type Me = __Infer<typeof Me>;
 export const MyAchievements = __t.object("MyAchievements", {});
 export type MyAchievements = __Infer<typeof MyAchievements>;
 
-export const MyChat = __t.object("MyChat", {});
-export type MyChat = __Infer<typeof MyChat>;
-
 export const MyFriends = __t.object("MyFriends", {});
 export type MyFriends = __Infer<typeof MyFriends>;
-
-export const MyGame = __t.object("MyGame", {});
-export type MyGame = __Infer<typeof MyGame>;
-
-export const MyHand = __t.object("MyHand", {});
-export type MyHand = __Infer<typeof MyHand>;
 
 export const MyHistory = __t.object("MyHistory", {});
 export type MyHistory = __Infer<typeof MyHistory>;
@@ -761,9 +752,6 @@ export type MyInvites = __Infer<typeof MyInvites>;
 
 export const MyItems = __t.object("MyItems", {});
 export type MyItems = __Infer<typeof MyItems>;
-
-export const MyLog = __t.object("MyLog", {});
-export type MyLog = __Infer<typeof MyLog>;
 
 export const MyMatch = __t.object("MyMatch", {});
 export type MyMatch = __Infer<typeof MyMatch>;

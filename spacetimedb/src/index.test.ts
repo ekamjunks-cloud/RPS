@@ -20,9 +20,9 @@ function setup() {
     const c = {
       auth, call,
       me: () => (mod.myPlayer as any)(test.viewContext(auth))[0],
-      game: () => (mod.myGame as any)(test.viewContext(auth))[0],
-      hand: () => ((mod.myHand as any)(test.viewContext(auth)) as any[]).sort((a, b) => a.pos - b.pos),
-      log: () => ((mod.myLog as any)(test.viewContext(auth)) as any[]).sort((a, b) => a.n - b.n),
+      game: () => (mod.myMatch as any)(test.viewContext(auth))[0],
+      hand: () => ((mod.myMatchHand as any)(test.viewContext(auth)) as any[]).sort((a, b) => a.pos - b.pos),
+      log: () => ((mod.myMatchLog as any)(test.viewContext(auth)) as any[]).sort((a, b) => a.n - b.n),
       /** queued players search for a few seconds first: runs the timers until this player is in a live match */
       waitMatch: () => { for (let i = 0; i < 12 && !(c.game() && !c.game().over); i++) fireNext(); },
       /** tutorial + one practice match, played to the end */
@@ -562,7 +562,7 @@ describe('chat', () => {
     const a = s.client('a'), b = s.client('b'), c = s.client('c');
     a.call(mod.createRoom);
     b.call(mod.joinRoom, { code: a.me().roomCode });
-    const chat = (p: any) => ((mod.myChat as any)(s.test.viewContext(p.auth)) as any[]).sort((x, y) => (x.id < y.id ? -1 : 1));
+    const chat = (p: any) => ((mod.myMatchChat as any)(s.test.viewContext(p.auth)) as any[]).sort((x, y) => (x.id < y.id ? -1 : 1));
     return { ...s, a, b, c, chat };
   };
 
@@ -630,7 +630,7 @@ describe('chat', () => {
     a.call(mod.startPractice);
     a.call(mod.sendChat, { kind: 'phrase', body: 'gg' });
     playOut([a]);
-    const msgs = (mod.myChat as any)(test.viewContext(a.auth)) as any[];
+    const msgs = (mod.myMatchChat as any)(test.viewContext(a.auth)) as any[];
     expect(msgs.some(m => !m.mine)).toBe(true); // the bot said something over a whole match
   });
 });
@@ -1511,20 +1511,5 @@ describe('admin v3: cases, notes, warnings and progress tools', () => {
       expect(row).toMatchObject({ tutorialDone: true, isGuest: false, matches: 0 });
       expect(view(test, x, mod.adminTiers)[0]).toMatchObject({ bronze: 0, silver: 0, gold: 0, diamond: 0 });
     });
-  });
-});
-
-describe('fresh match views (2.6.9)', () => {
-  it('my_match, my_match_hand, my_match_log and my_match_chat match the old views', () => {
-    const { test, client } = setup();
-    const a = client('a');
-    a.call(mod.finishTutorial); a.call(mod.startPractice);
-    const v = (fn: any) => JSON.stringify((fn as any)(test.viewContext(a.auth)), (_, x) => (typeof x === 'bigint' ? x.toString() : x));
-    expect(JSON.parse(v(mod.myMatch))).toHaveLength(1);
-    expect(v(mod.myMatch)).toBe(v(mod.myGame));
-    expect(v(mod.myMatchHand)).toBe(v(mod.myHand));
-    expect(JSON.parse(v(mod.myMatchHand)).length).toBe(10);
-    expect(v(mod.myMatchLog)).toBe(v(mod.myLog));
-    expect(v(mod.myMatchChat)).toBe(v(mod.myChat));
   });
 });

@@ -2185,12 +2185,9 @@ function myGameRows(ctx: any): any[] {
     watchers: Array.from(ctx.db.watcher.target.filter(g.p0)).length + (g.p1Bot ? 0 : Array.from(ctx.db.watcher.target.filter(g.p1)).length),
   }];
 }
-export const myGame = spacetimedb.view({ name: 'my_game', public: true }, t.array(gameViewRow), ctx => myGameRows(ctx));
 /**
- * The same as my_game, under a new name. 2026-11-28: after a server update the live server kept sending one
- * account an empty my_game (and so its matches never showed), while the view worked for everyone else. Game 2.6.9
- * reads these fresh copies (my_match, my_match_hand, my_match_log, my_match_chat). The old names stay for older
- * game pages; remove them in a later update.
+ * Your match, as you see it. Named my_match (2.6.9): on 2026-11-28 the live server kept sending one account an
+ * empty "my_game" after a server update, and fresh view names fixed it. The old names were removed in 2.6.10.
  */
 export const myMatch = spacetimedb.view({ name: 'my_match', public: true }, t.array(gameViewRow), ctx => myGameRows(ctx));
 
@@ -2206,8 +2203,7 @@ function myChatRows(ctx: any): any[] {
   if (seat === -1) return [];
   return Array.from(ctx.db.chatMsg.gameId.filter(g.id), (m: any) => ({ id: m.id, mine: m.seat === seat, kind: m.kind, body: m.body, gameId: m.gameId }));
 }
-export const myChat = spacetimedb.view({ name: 'my_chat', public: true }, t.array(chatViewRow), ctx => myChatRows(ctx));
-/** The same as my_chat, under a new name: a fresh copy for game 2.6.9 and later (see the 2026-11-28 note in my_match). */
+/** Chat in the match you are in: yours and your opponent's. */
 export const myMatchChat = spacetimedb.view({ name: 'my_match_chat', public: true }, t.array(chatViewRow), ctx => myChatRows(ctx));
 
 const handViewRow = t.row('HandCardView', { id: t.u64(), kind: t.u8(), pos: t.u32() });
@@ -2222,8 +2218,7 @@ function myHandRows(ctx: any): any[] {
   for (const c of ctx.db.handCard.gameId.filter(g.id)) if (c.seat === seat) out.push({ id: c.id, kind: c.kind, pos: c.pos });
   return out;
 }
-export const myHand = spacetimedb.view({ name: 'my_hand', public: true }, t.array(handViewRow), ctx => myHandRows(ctx));
-/** The same as my_hand, under a new name: a fresh copy for game 2.6.9 and later (see the 2026-11-28 note in my_match). */
+/** Your cards in the match you are in. */
 export const myMatchHand = spacetimedb.view({ name: 'my_match_hand', public: true }, t.array(handViewRow), ctx => myHandRows(ctx));
 
 const logViewRow = t.row('RoundView', {
@@ -2243,8 +2238,7 @@ function myLogRows(ctx: any): any[] {
     youGone: seat === 0 ? l.g0 : l.g1, oppGone: seat === 0 ? l.g1 : l.g0, youAuto: seat === 0 ? l.a0 : l.a1, oppAuto: seat === 0 ? l.a1 : l.a0,
   }));
 }
-export const myLog = spacetimedb.view({ name: 'my_log', public: true }, t.array(logViewRow), ctx => myLogRows(ctx));
-/** The same as my_log, under a new name: a fresh copy for game 2.6.9 and later (see the 2026-11-28 note in my_match). */
+/** The rounds played so far in your match, from your side. */
 export const myMatchLog = spacetimedb.view({ name: 'my_match_log', public: true }, t.array(logViewRow), ctx => myLogRows(ctx));
 
 const leaderRow = t.row('LeaderRow', {
