@@ -14,7 +14,7 @@ import {
   ticketHtml, titleHtml, backHtml, skinTrio, itemArt, ROAD, nextUnlock, reactionsInPack, phrasesInPack, xpForLevel, type ItemKind,
 } from './catalog';
 
-const VERSION = '2.6.7';
+const VERSION = '2.6.8';
 const REPORT_REASONS = ['Offensive name', 'Spam in chat', 'Stalling or quitting', 'Other'];
 // Contact us / privacy policy address. Put your support email here before launch.
 const SUPPORT_EMAIL = 'support@rps10.online';
@@ -118,7 +118,39 @@ function call(name: string, args: any = {}): Promise<boolean> {
   const fn = (conn.reducers as any)[name];
   return Promise.resolve()
     .then(() => fn(args))
-    .then(() => true, (err: any) => { showError(String((err && err.message) || err || 'Something went wrong. Try again.')); return false; });
+    .then(() => true, (err: any) => {
+      const msg = String((err && err.message) || err || 'Something went wrong. Try again.');
+      // the server has us in a match this screen doesn't show: our copy of the data went stale (e.g. a phone woke
+      // the page up with a half-dead connection). Reconnect, which lands straight in the match.
+      if (/already in a game/i.test(msg) && !G && Date.now() - lastResync > 20_000) {
+        const gv: any = first(conn.db.myGame.iter());
+        reportProblem(`stale screen on ${name}: has match data ${gv ? `yes (game ${gv.gameId}, ${gv.phase}, dismissed ${dismissed})` : 'no'}, screen ${['scrLobby', 'scrWait', 'scrGame', 'scrLoad'].find(showing) || '?'}, me.gameId ${me && me.gameId}`);
+        lastResync = Date.now();
+        setTimeout(connect, 500); // a fresh connection lands straight in the match; the wait lets the report go out first
+        return false;
+      }
+      showError(msg);
+      return false;
+    });
+}
+if (import.meta.env.DEV) (window as any).__stale = () => { ready = false; }; // stop drawing server updates, like a page with a half-dead connection
+let lastResync = 0;
+// Problems on a player's device are sent to the admin page's Bug reports (twice per page load at most),
+// so a bug we can't reproduce still tells us what broke.
+let problemsSent = 0;
+function reportProblem(what: string) {
+  if (problemsSent >= 2 || !conn || !ready) return;
+  problemsSent++;
+  Promise.resolve().then(() => (conn.reducers as any).reportBug({ text: `[auto] ${what}`.slice(0, 1000), version: VERSION, device: navigator.userAgent.slice(0, 200) })).catch(() => {});
+}
+addEventListener('error', (e: ErrorEvent) => { if (!isReadError(e.error)) reportProblem(`${e.message} @${String(e.filename || '').split('/').pop()}:${e.lineno}:${e.colno} ${String(e.error && e.error.stack || '').slice(0, 600)}`); });
+addEventListener('unhandledrejection', (e: PromiseRejectionEvent) => { if (!isReadError(e.reason)) reportProblem(String((e.reason && (e.reason.stack || e.reason.message)) || e.reason).slice(0, 700)); });
+/** Starts a fresh connection (at most once every 20 seconds). Returns false when it just did one. */
+function resync() {
+  if (Date.now() - lastResync < 20_000) return false;
+  lastResync = Date.now();
+  connect();
+  return true;
 }
 const isOpen = (id: string) => !$(id).classList.contains('hide');
 function showError(msg: string) {
@@ -177,7 +209,13 @@ async function connect() {
       net(null);
       c.subscriptionBuilder()
         .onApplied(() => { if (my === gen) { ready = true; afterConnect(); } })
-        .onError(() => { if (my === gen) $('loadMsg').textContent = 'Could not load the game. Refresh to try again.'; })
+        .onError((ec: any) => {
+          if (my !== gen) return;
+          // the server stopped sending our data (for example one of its views failed for this player): say so, report it, reconnect
+          reportProblem(`subscription: ${String((ec && ec.event && (ec.event.message || ec.event)) || 'error')}`);
+          if (ready) { toast('Lost touch with the server. Reconnecting…', 'bad'); setTimeout(() => { if (my === gen) resync(); }, 1500); }
+          else $('loadMsg').textContent = 'Could not load the game. Refresh to try again.';
+        })
         .subscribe([tables.myPlayer, tables.myGame, tables.myHand, tables.myLog, tables.myTransfer, tables.leaderboard, tables.myChat,
           tables.myStats, tables.myHistory, tables.myAchievements, tables.seasonInfo, tables.dailyStats,
           tables.myFriends, tables.myInvites, tables.watchGame, tables.watchLog,
@@ -2736,6 +2774,14 @@ function flashTitle() {
   titleTimer = setInterval(() => { on = !on; document.title = on ? 'Your turn! · RPS 10' : TITLE; }, 900);
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { clearInterval(titleTimer); titleTimer = 0; document.title = TITLE; } });
+// Back after a while in the background (phones pause hidden pages and can leave the connection half-dead):
+// in the lobby, quietly start a fresh connection so nothing on screen is out of date.
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (hiddenAt && Date.now() - hiddenAt > 60_000 && ready && !G && showing('scrLobby') && !document.querySelector('.overlay:not(.hide)')) resync();
+  hiddenAt = 0;
+});
 // ---------- new versions: the game moves itself onto them ----------
 // 1. After reconnecting (a server update disconnects everyone), it watches for the new website for 3 minutes and
 //    reloads into it. The match lives on the server, so a player mid-match lands straight back in it.
