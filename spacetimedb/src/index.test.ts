@@ -1513,3 +1513,18 @@ describe('admin v3: cases, notes, warnings and progress tools', () => {
     });
   });
 });
+
+describe('fresh match views (2.6.9)', () => {
+  it('my_match, my_match_hand, my_match_log and my_match_chat match the old views', () => {
+    const { test, client } = setup();
+    const a = client('a');
+    a.call(mod.finishTutorial); a.call(mod.startPractice);
+    const v = (fn: any) => JSON.stringify((fn as any)(test.viewContext(a.auth)), (_, x) => (typeof x === 'bigint' ? x.toString() : x));
+    expect(JSON.parse(v(mod.myMatch))).toHaveLength(1);
+    expect(v(mod.myMatch)).toBe(v(mod.myGame));
+    expect(v(mod.myMatchHand)).toBe(v(mod.myHand));
+    expect(JSON.parse(v(mod.myMatchHand)).length).toBe(10);
+    expect(v(mod.myMatchLog)).toBe(v(mod.myLog));
+    expect(v(mod.myMatchChat)).toBe(v(mod.myChat));
+  });
+});

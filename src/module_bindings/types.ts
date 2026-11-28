@@ -765,6 +765,18 @@ export type MyItems = __Infer<typeof MyItems>;
 export const MyLog = __t.object("MyLog", {});
 export type MyLog = __Infer<typeof MyLog>;
 
+export const MyMatch = __t.object("MyMatch", {});
+export type MyMatch = __Infer<typeof MyMatch>;
+
+export const MyMatchChat = __t.object("MyMatchChat", {});
+export type MyMatchChat = __Infer<typeof MyMatchChat>;
+
+export const MyMatchHand = __t.object("MyMatchHand", {});
+export type MyMatchHand = __Infer<typeof MyMatchHand>;
+
+export const MyMatchLog = __t.object("MyMatchLog", {});
+export type MyMatchLog = __Infer<typeof MyMatchLog>;
+
 export const MyPlayer = __t.object("MyPlayer", {});
 export type MyPlayer = __Infer<typeof MyPlayer>;
 

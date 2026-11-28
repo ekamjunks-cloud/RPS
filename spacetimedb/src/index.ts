@@ -2142,7 +2142,7 @@ const gameViewRow = t.row('GameView', {
 
 const result = (winner: number, seat: number) => (winner === -1 ? 'draw' : winner === seat ? 'win' : 'loss');
 
-export const myGame = spacetimedb.view({ name: 'my_game', public: true }, t.array(gameViewRow), ctx => {
+function myGameRows(ctx: any): any[] {
   const p = ctx.db.player.identity.find(ctx.sender);
   if (!p || p.gameId === 0n) return [];
   const g = ctx.db.game.id.find(p.gameId);
@@ -2184,24 +2184,35 @@ export const myGame = spacetimedb.view({ name: 'my_game', public: true }, t.arra
     coinGain: you ? g.coins0 : g.coins1,
     watchers: Array.from(ctx.db.watcher.target.filter(g.p0)).length + (g.p1Bot ? 0 : Array.from(ctx.db.watcher.target.filter(g.p1)).length),
   }];
-});
+}
+export const myGame = spacetimedb.view({ name: 'my_game', public: true }, t.array(gameViewRow), ctx => myGameRows(ctx));
+/**
+ * The same as my_game, under a new name. 2026-11-28: after a server update the live server kept sending one
+ * account an empty my_game (and so its matches never showed), while the view worked for everyone else. Game 2.6.9
+ * reads these fresh copies (my_match, my_match_hand, my_match_log, my_match_chat). The old names stay for older
+ * game pages; remove them in a later update.
+ */
+export const myMatch = spacetimedb.view({ name: 'my_match', public: true }, t.array(gameViewRow), ctx => myGameRows(ctx));
 
 const chatViewRow = t.row('ChatView', { id: t.u64(), mine: t.bool(), kind: t.string(), body: t.string(), gameId: t.u64() });
 
 /** Chat in the game you're in: yours and your opponent's. */
-export const myChat = spacetimedb.view({ name: 'my_chat', public: true }, t.array(chatViewRow), ctx => {
+function myChatRows(ctx: any): any[] {
   const p = ctx.db.player.identity.find(ctx.sender);
   if (!p || p.gameId === 0n) return [];
   const g = ctx.db.game.id.find(p.gameId);
   if (!g) return [];
   const seat = g.p0.isEqual(ctx.sender) ? 0 : !g.p1Bot && g.p1.isEqual(ctx.sender) ? 1 : -1;
   if (seat === -1) return [];
-  return Array.from(ctx.db.chatMsg.gameId.filter(g.id), m => ({ id: m.id, mine: m.seat === seat, kind: m.kind, body: m.body, gameId: m.gameId }));
-});
+  return Array.from(ctx.db.chatMsg.gameId.filter(g.id), (m: any) => ({ id: m.id, mine: m.seat === seat, kind: m.kind, body: m.body, gameId: m.gameId }));
+}
+export const myChat = spacetimedb.view({ name: 'my_chat', public: true }, t.array(chatViewRow), ctx => myChatRows(ctx));
+/** The same as my_chat, under a new name: a fresh copy for game 2.6.9 and later (see the 2026-11-28 note in my_match). */
+export const myMatchChat = spacetimedb.view({ name: 'my_match_chat', public: true }, t.array(chatViewRow), ctx => myChatRows(ctx));
 
 const handViewRow = t.row('HandCardView', { id: t.u64(), kind: t.u8(), pos: t.u32() });
 
-export const myHand = spacetimedb.view({ name: 'my_hand', public: true }, t.array(handViewRow), ctx => {
+function myHandRows(ctx: any): any[] {
   const p = ctx.db.player.identity.find(ctx.sender);
   if (!p || p.gameId === 0n) return [];
   const g = ctx.db.game.id.find(p.gameId);
@@ -2210,25 +2221,31 @@ export const myHand = spacetimedb.view({ name: 'my_hand', public: true }, t.arra
   const out: { id: bigint; kind: number; pos: number }[] = [];
   for (const c of ctx.db.handCard.gameId.filter(g.id)) if (c.seat === seat) out.push({ id: c.id, kind: c.kind, pos: c.pos });
   return out;
-});
+}
+export const myHand = spacetimedb.view({ name: 'my_hand', public: true }, t.array(handViewRow), ctx => myHandRows(ctx));
+/** The same as my_hand, under a new name: a fresh copy for game 2.6.9 and later (see the 2026-11-28 note in my_match). */
+export const myMatchHand = spacetimedb.view({ name: 'my_match_hand', public: true }, t.array(handViewRow), ctx => myHandRows(ctx));
 
 const logViewRow = t.row('RoundView', {
   n: t.u32(), you: t.i8(), opp: t.i8(), result: t.string(),
   youGone: t.i8(), oppGone: t.i8(), youAuto: t.bool(), oppAuto: t.bool(),
 });
 
-export const myLog = spacetimedb.view({ name: 'my_log', public: true }, t.array(logViewRow), ctx => {
+function myLogRows(ctx: any): any[] {
   const p = ctx.db.player.identity.find(ctx.sender);
   if (!p || p.gameId === 0n) return [];
   const g = ctx.db.game.id.find(p.gameId);
   if (!g) return [];
   const seat = g.p0.isEqual(ctx.sender) ? 0 : !g.p1Bot && g.p1.isEqual(ctx.sender) ? 1 : -1;
   if (seat === -1) return [];
-  return Array.from(ctx.db.roundLog.gameId.filter(g.id), l => ({
+  return Array.from(ctx.db.roundLog.gameId.filter(g.id), (l: any) => ({
     n: l.n, you: seat === 0 ? l.c0 : l.c1, opp: seat === 0 ? l.c1 : l.c0, result: result(l.winner, seat),
     youGone: seat === 0 ? l.g0 : l.g1, oppGone: seat === 0 ? l.g1 : l.g0, youAuto: seat === 0 ? l.a0 : l.a1, oppAuto: seat === 0 ? l.a1 : l.a0,
   }));
-});
+}
+export const myLog = spacetimedb.view({ name: 'my_log', public: true }, t.array(logViewRow), ctx => myLogRows(ctx));
+/** The same as my_log, under a new name: a fresh copy for game 2.6.9 and later (see the 2026-11-28 note in my_match). */
+export const myMatchLog = spacetimedb.view({ name: 'my_match_log', public: true }, t.array(logViewRow), ctx => myLogRows(ctx));
 
 const leaderRow = t.row('LeaderRow', {
   identity: t.identity(), name: t.string(), rating: t.i32(), avatar: t.string(), frame: t.string(), title: t.string(),

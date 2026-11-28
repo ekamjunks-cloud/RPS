@@ -14,7 +14,7 @@ import {
   ticketHtml, titleHtml, backHtml, skinTrio, itemArt, ROAD, nextUnlock, reactionsInPack, phrasesInPack, xpForLevel, type ItemKind,
 } from './catalog';
 
-const VERSION = '2.6.8';
+const VERSION = '2.6.9';
 const REPORT_REASONS = ['Offensive name', 'Spam in chat', 'Stalling or quitting', 'Other'];
 // Contact us / privacy policy address. Put your support email here before launch.
 const SUPPORT_EMAIL = 'support@rps10.online';
@@ -123,7 +123,7 @@ function call(name: string, args: any = {}): Promise<boolean> {
       // the server has us in a match this screen doesn't show: our copy of the data went stale (e.g. a phone woke
       // the page up with a half-dead connection). Reconnect, which lands straight in the match.
       if (/already in a game/i.test(msg) && !G && Date.now() - lastResync > 20_000) {
-        const gv: any = first(conn.db.myGame.iter());
+        const gv: any = first(conn.db.myMatch.iter());
         reportProblem(`stale screen on ${name}: has match data ${gv ? `yes (game ${gv.gameId}, ${gv.phase}, dismissed ${dismissed})` : 'no'}, screen ${['scrLobby', 'scrWait', 'scrGame', 'scrLoad'].find(showing) || '?'}, me.gameId ${me && me.gameId}`);
         lastResync = Date.now();
         setTimeout(connect, 500); // a fresh connection lands straight in the match; the wait lets the report go out first
@@ -216,7 +216,7 @@ async function connect() {
           if (ready) { toast('Lost touch with the server. Reconnecting…', 'bad'); setTimeout(() => { if (my === gen) resync(); }, 1500); }
           else $('loadMsg').textContent = 'Could not load the game. Refresh to try again.';
         })
-        .subscribe([tables.myPlayer, tables.myGame, tables.myHand, tables.myLog, tables.myTransfer, tables.leaderboard, tables.myChat,
+        .subscribe([tables.myPlayer, tables.myMatch, tables.myMatchHand, tables.myMatchLog, tables.myTransfer, tables.leaderboard, tables.myMatchChat,
           tables.myStats, tables.myHistory, tables.myAchievements, tables.seasonInfo, tables.dailyStats,
           tables.myFriends, tables.myInvites, tables.watchGame, tables.watchLog,
           tables.myItems, tables.serverInfo, tables.weeklyBoard, tables.myRank, tables.friendsBoard, tables.myRecent, tables.playerProfile, tables.myWarning]);
@@ -248,7 +248,7 @@ async function connect() {
   // any change to what the server shows us: rebuild the screen once the whole update has landed
   let queued = false;
   const changed = () => { if (my === gen && !queued) { queued = true; queueMicrotask(() => { queued = false; if (my === gen) sync(); }); } };
-  for (const t of [conn.db.myPlayer, conn.db.myGame, conn.db.myHand, conn.db.myLog, conn.db.myTransfer, conn.db.leaderboard, conn.db.myChat,
+  for (const t of [conn.db.myPlayer, conn.db.myMatch, conn.db.myMatchHand, conn.db.myMatchLog, conn.db.myTransfer, conn.db.leaderboard, conn.db.myMatchChat,
     conn.db.myStats, conn.db.myHistory, conn.db.myAchievements, conn.db.seasonInfo, conn.db.dailyStats,
     conn.db.myFriends, conn.db.myInvites, conn.db.watchGame, conn.db.watchLog,
     conn.db.myItems, conn.db.serverInfo, conn.db.weeklyBoard, conn.db.myRank, conn.db.friendsBoard, conn.db.myRecent, conn.db.playerProfile, conn.db.myWarning] as any[]) {
@@ -336,8 +336,8 @@ function buildState(gv: any) {
     localDeadline = watched ? now + gv.phaseMs : Math.min(now + gv.phaseMs, Math.max(now, gv.deadline.toDate().getTime()));
     phaseKey = key;
   }
-  const hand = Array.from(conn.db.myHand.iter()).sort((a, b) => a.pos - b.pos).map(c => ({ id: String(c.id), t: KINDS[c.kind] }));
-  const log = Array.from(conn.db.myLog.iter()).sort((a, b) => a.n - b.n)
+  const hand = Array.from(conn.db.myMatchHand.iter()).sort((a, b) => a.pos - b.pos).map(c => ({ id: String(c.id), t: KINDS[c.kind] }));
+  const log = Array.from(conn.db.myMatchLog.iter()).sort((a, b) => a.n - b.n)
     .map(l => ({ n: l.n, you: kindName(l.you), opp: kindName(l.opp), result: l.result,
       youGone: kindName(l.youGone), oppGone: kindName(l.oppGone), youAuto: l.youAuto, oppAuto: l.oppAuto }));
   const lockKey = `${gv.gameId}:${gv.round}`;
@@ -373,7 +373,7 @@ function sync() {
   renderSheets();
   if (isOpen('profileCard')) renderProfileCard();
 
-  const gv = first(conn.db.myGame.iter());
+  const gv = first(conn.db.myMatch.iter());
   if (gv && String(gv.gameId) !== dismissed) {
     overlay = null;
     onState(buildState(gv));
@@ -1989,7 +1989,7 @@ $('chatEdit').onclick = () => {
 function chatRows() {
   // only this match's messages: the client can still hold the last match's for a moment after a rematch
   const gid = G ? G.gameId : '';
-  return Array.from(conn.db.myChat.iter()).filter(m => String(m.gameId) === gid).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return Array.from(conn.db.myMatchChat.iter()).filter(m => String(m.gameId) === gid).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 const chatItem = (m: any, color: string) => (m.kind === 'emoji' ? `<span class="stk">${reactionSvg(m.body)}</span>` : ticketHtml(m.body, color));
 /** New messages since we last looked: bubble them, count unread, and sound. */

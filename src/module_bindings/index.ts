@@ -132,6 +132,10 @@ import MyHistoryRow from "./my_history_table";
 import MyInvitesRow from "./my_invites_table";
 import MyItemsRow from "./my_items_table";
 import MyLogRow from "./my_log_table";
+import MyMatchRow from "./my_match_table";
+import MyMatchChatRow from "./my_match_chat_table";
+import MyMatchHandRow from "./my_match_hand_table";
+import MyMatchLogRow from "./my_match_log_table";
 import MyPlayerRow from "./my_player_table";
 import MyRankRow from "./my_rank_table";
 import MyRecentRow from "./my_recent_table";
@@ -352,6 +356,34 @@ const tablesSchema = __schema({
     constraints: [
     ],
   }, MyLogRow),
+  myMatch: __table({
+    name: 'my_match',
+    indexes: [
+    ],
+    constraints: [
+    ],
+  }, MyMatchRow),
+  myMatchChat: __table({
+    name: 'my_match_chat',
+    indexes: [
+    ],
+    constraints: [
+    ],
+  }, MyMatchChatRow),
+  myMatchHand: __table({
+    name: 'my_match_hand',
+    indexes: [
+    ],
+    constraints: [
+    ],
+  }, MyMatchHandRow),
+  myMatchLog: __table({
+    name: 'my_match_log',
+    indexes: [
+    ],
+    constraints: [
+    ],
+  }, MyMatchLogRow),
   myPlayer: __table({
     name: 'my_player',
     indexes: [
