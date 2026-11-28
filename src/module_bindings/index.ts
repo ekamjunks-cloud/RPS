@@ -47,12 +47,14 @@ import AdminDeleteNoteReducer from "./admin_delete_note_reducer";
 import AdminDismissReducer from "./admin_dismiss_reducer";
 import AdminEquipReducer from "./admin_equip_reducer";
 import AdminEventReducer from "./admin_event_reducer";
+import AdminFindReducer from "./admin_find_reducer";
 import AdminGiftAllReducer from "./admin_gift_all_reducer";
 import AdminGiveXpReducer from "./admin_give_xp_reducer";
 import AdminGrantReducer from "./admin_grant_reducer";
 import AdminMuteReducer from "./admin_mute_reducer";
 import AdminNoticeReducer from "./admin_notice_reducer";
 import AdminOpenPlayerReducer from "./admin_open_player_reducer";
+import AdminRefreshReducer from "./admin_refresh_reducer";
 import AdminRenameReducer from "./admin_rename_reducer";
 import AdminResetLookReducer from "./admin_reset_look_reducer";
 import AdminResetRatingReducer from "./admin_reset_rating_reducer";
@@ -453,12 +455,14 @@ const reducersSchema = __reducers(
   __reducerSchema("admin_dismiss", AdminDismissReducer),
   __reducerSchema("admin_equip", AdminEquipReducer),
   __reducerSchema("admin_event", AdminEventReducer),
+  __reducerSchema("admin_find", AdminFindReducer),
   __reducerSchema("admin_gift_all", AdminGiftAllReducer),
   __reducerSchema("admin_give_xp", AdminGiveXpReducer),
   __reducerSchema("admin_grant", AdminGrantReducer),
   __reducerSchema("admin_mute", AdminMuteReducer),
   __reducerSchema("admin_notice", AdminNoticeReducer),
   __reducerSchema("admin_open_player", AdminOpenPlayerReducer),
+  __reducerSchema("admin_refresh", AdminRefreshReducer),
   __reducerSchema("admin_rename", AdminRenameReducer),
   __reducerSchema("admin_reset_look", AdminResetLookReducer),
   __reducerSchema("admin_reset_rating", AdminResetRatingReducer),

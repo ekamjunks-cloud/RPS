@@ -1390,7 +1390,10 @@ body.calm *,body.calm *::before,body.calm *::after{animation-duration:.01ms!impo
 .pfMini{flex:1;min-width:0;display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:12px;background:rgba(8,6,28,.35);font-size:12px;color:var(--muted);font-weight:700}
 .pfMini b{display:block;color:var(--text);font-size:14px}
 .pfMini .mi{width:30px;height:30px;flex:0 0 auto}
-.trio.xs .tc{width:18px}
+.trio.xs{gap:2px}
+.trio.xs .tc{width:22px}
+.trio.xs .tc .cnm{display:none} /* too small for the names */
+.trio.xs .tc .cf{border-radius:5px}
 .pfAwards{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}
 .pfAw{aspect-ratio:1;display:flex;align-items:center;justify-content:center;font-size:20px;border-radius:50%;background:rgba(255,255,255,.04);border:1px solid var(--line);filter:grayscale(1);opacity:.45}
 .pfAw.on{background:rgba(255,200,61,.14);border-color:rgba(255,200,61,.45);filter:none;opacity:1}
@@ -1678,7 +1681,8 @@ html,body{overflow-x:hidden}
 .pfAw{font-size:0;background:none!important;border:0!important;filter:none!important;opacity:1!important}
 .pfAw .achSvg{width:100%;height:100%}
 .achChip{display:inline-flex;align-items:center;gap:4px}
-.achChip .achSvg{display:inline-block}
+.achChip .achSvg{display:inline-block;width:18px;height:18px} /* the page-wide svg rule would stretch it to the chip */
+.endChips{align-items:center}
 .apIc .achSvg{width:44px;height:44px}
 .ach{grid-template-columns:44px 1fr}
 

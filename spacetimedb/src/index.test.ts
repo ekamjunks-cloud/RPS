@@ -8,6 +8,8 @@ import { config } from './config';
 config.firebaseProjectId = ''; // the Google checks set their own project below
 config.requireAccount = true; // most checks cover the accounts-on rules; the guest-only mode has its own check below
 let nextConn = 1n;
+/** Runs the rank job (the live server runs it every 15 seconds), so the boards show the latest results. */
+const refresh = (test: any) => test.withReducerTx(TestAuth.internal(), (ctx: any) => (mod.rankTick as any)(ctx, { arg: { scheduledId: 0n } }));
 function setup() {
   const test = createModuleTestHarness(spacetimedb, mod, {
     rngSeed: 7n, clock: new TestClock(Timestamp.fromDate(new Date('2026-11-14T12:00:00Z'))),
@@ -357,7 +359,7 @@ describe('guest-only mode (accounts switched off)', () => {
       playOut([a, b]);
       expect(a.me().isGuest).toBe(true);
       expect(a.me().rating + b.me().rating).toBe(2000);
-      expect(((mod.leaderboard as any)(test.anonymousViewContext()) as any[]).length).toBe(2);
+      expect((((refresh(test), mod.leaderboard) as any)(test.anonymousViewContext()) as any[]).length).toBe(2);
     } finally { config.requireAccount = true; }
   });
 });
@@ -382,7 +384,7 @@ describe('ranked play', () => {
     expect(b.me().rating - 1000).toBe(-d);
     expect(a.game().ratingChange).toBe(d);
     expect(a.game().endResult === 'draw' ? d === 0 : Math.abs(d) === 16).toBe(true);
-    const board = (mod.leaderboard as any)(test.anonymousViewContext()) as any[];
+    const board = ((refresh(test), mod.leaderboard) as any)(test.anonymousViewContext()) as any[];
     expect(board.map(r => r.name).sort()).toEqual(['alice', 'bob']);
     expect(board[0].rating).toBeGreaterThanOrEqual(board[1].rating);
     expect([...test.db.matchResult.iter()].filter(m => m.rated)).toHaveLength(1);
@@ -636,7 +638,12 @@ describe('chat', () => {
 });
 
 describe('stats, history and achievements', () => {
-  const view = (test: any, c: any, v: any) => (v as any)(test.viewContext(c.auth)) as any[];
+  /** Reads an admin view the way the admin page does: after asking for a refresh (at most every 5 seconds). */
+  const view = (test: any, c: any, v: any) => {
+    test.clock.advance(TimeDuration.fromMillis(6000));
+    try { c.call(mod.adminRefresh); } catch (e: any) { if (!/only/i.test(String(e?.message))) throw e; }
+    return (v as any)(test.viewContext(c.auth)) as any[];
+  };
 
   it('records each match in the history and the per-card stats', () => {
     const { test, client } = setup();
@@ -754,12 +761,12 @@ describe('seasons', () => {
     a.call(mod.joinQueue); b.call(mod.joinQueue); b.waitMatch();
     playOut([a, b]);
     const ra = a.me().rating, rb = b.me().rating;
-    expect(((mod.leaderboard as any)(test.anonymousViewContext()) as any[])).toHaveLength(2);
+    expect((((refresh(test), mod.leaderboard) as any)(test.anonymousViewContext()) as any[])).toHaveLength(2);
     test.clock.set(Timestamp.fromDate(new Date('2026-12-01T00:05:00Z')));
     client('c'); // anyone connecting starts the new season
     expect(a.me().rating).toBe(1000 + Math.round((ra - 1000) / 2));
     expect(b.me().rating).toBe(1000 + Math.round((rb - 1000) / 2));
-    expect(((mod.leaderboard as any)(test.anonymousViewContext()) as any[])).toEqual([]);
+    expect((((refresh(test), mod.leaderboard) as any)(test.anonymousViewContext()) as any[])).toEqual([]);
     expect((mod.myStats as any)(test.viewContext(a.auth))[0].lastSeason).toBe(ra);
     const info = ((mod.seasonInfo as any)(test.anonymousViewContext()) as any[])[0];
     expect(info.key).toBe(2026 * 12 + 11);
@@ -1172,8 +1179,8 @@ describe('weekly leaderboard', () => {
     a.call(mod.joinQueue); b.call(mod.joinQueue); b.waitMatch();
     playOut([a, b]);
     const r = a.game().endResult;
-    const board = () => (mod.weeklyBoard as any)(test.viewContext(a.auth)) as any[];
-    const rank = (c: any) => (mod.myRank as any)(test.viewContext(c.auth))[0];
+    const board = () => ((refresh(test), mod.weeklyBoard) as any)(test.viewContext(a.auth)) as any[];
+    const rank = (c: any) => ((refresh(test), mod.myRank) as any)(test.viewContext(c.auth))[0];
     const expectA = r === 'win' ? 3 : r === 'draw' ? 1 : 0;
     const expectB = r === 'loss' ? 3 : r === 'draw' ? 1 : 0;
     expect(rank(a).weekPoints).toBe(expectA);
@@ -1254,6 +1261,7 @@ describe('account, help and admin', () => {
       expect((mod.serverInfo as any)(test.viewContext(b.auth))[0]).toMatchObject({ maintenance: true, message: 'Back at 5pm' });
       expect(() => b.call(mod.createRoom)).toThrow('Back at 5pm');
       b.call(mod.startPractice); // practice still works during maintenance
+      a.call(mod.adminRefresh);
       expect((mod.adminSummary as any)(test.viewContext(a.auth))[0].players).toBe(2);
     } finally { config.admins = saved; }
   });
@@ -1265,7 +1273,12 @@ describe('admin dashboard tools', () => {
     config.admins = [c.me().identity.toHexString().replace(/^0x/, '').toLowerCase()];
     try { fn(); } finally { config.admins = saved; }
   };
-  const view = (test: any, c: any, v: any) => (v as any)(test.viewContext(c.auth)) as any[];
+  /** Reads an admin view the way the admin page does: after asking for a refresh (at most every 5 seconds). */
+  const view = (test: any, c: any, v: any) => {
+    test.clock.advance(TimeDuration.fromMillis(6000));
+    try { c.call(mod.adminRefresh); } catch (e: any) { if (!/only/i.test(String(e?.message))) throw e; }
+    return (v as any)(test.viewContext(c.auth)) as any[];
+  };
 
   it('suspends for a while with a reason, mutes chat, and lifts both', () => {
     const { test, client } = setup();
@@ -1374,7 +1387,12 @@ describe('admin v3: cases, notes, warnings and progress tools', () => {
     config.admins = [c.me().identity.toHexString().replace(/^0x/, '').toLowerCase()];
     try { fn(); } finally { config.admins = saved; }
   };
-  const view = (test: any, c: any, v: any) => (v as any)(test.viewContext(c.auth)) as any[];
+  /** Reads an admin view the way the admin page does: after asking for a refresh (at most every 5 seconds). */
+  const view = (test: any, c: any, v: any) => {
+    test.clock.advance(TimeDuration.fromMillis(6000));
+    try { c.call(mod.adminRefresh); } catch (e: any) { if (!/only/i.test(String(e?.message))) throw e; }
+    return (v as any)(test.viewContext(c.auth)) as any[];
+  };
 
   it('keeps reports after closing them, with the outcome, and counts only open ones as flags', () => {
     const { test, client } = setup();
@@ -1511,5 +1529,117 @@ describe('admin v3: cases, notes, warnings and progress tools', () => {
       expect(row).toMatchObject({ tutorialDone: true, isGuest: false, matches: 0 });
       expect(view(test, x, mod.adminTiers)[0]).toMatchObject({ bronze: 0, silver: 0, gold: 0, diamond: 0 });
     });
+  });
+});
+
+describe('player profile', () => {
+  it('shows the card they open with most, not the one they play most', () => {
+    const { test, client } = setup();
+    const a = client('a'), b = client('b');
+    b.call(mod.claimName, { name: 'bert' });
+    b.call(mod.finishTutorial); b.call(mod.startPractice); b.call(mod.forfeit); b.call(mod.leaveGame);
+    const st: any = test.db.stats.identity.find(b.me().identity);
+    test.db.stats.identity.update({ ...st, plays0: 5, plays1: 40, plays2: 10, opens0: 1, opens1: 2, opens2: 7 });
+    a.call(mod.viewProfile, { name: 'bert' });
+    const p = (mod.playerProfile as any)(test.viewContext(a.auth))[0];
+    expect(p).toMatchObject({ favourite: 'scissors', favouritePct: 70 });
+  });
+});
+
+describe('boards worked out by the rank job', () => {
+  it('keeps the top 10 in order and gives everyone their place', () => {
+    const { test, client } = setup();
+    const cs = Array.from({ length: 12 }, (_, i) => client('r' + i));
+    const outsider = client('x');
+    cs.forEach((c, i) => {
+      c.call(mod.claimName, { name: 'rank' + i });
+      test.db.ladder.insert({ identity: c.me().identity, name: 'rank' + i, rating: 1000 + i * 10, games: 1, board: 0 });
+      test.db.weekly.insert({ identity: c.me().identity, name: 'rank' + i, points: i, at: Timestamp.fromDate(new Date(2026, 10, 1)), board: 0 });
+    });
+    const board = ((refresh(test), mod.leaderboard) as any)(test.anonymousViewContext()) as any[];
+    expect(board.map(b => b.name)).toEqual(['rank11', 'rank10', 'rank9', 'rank8', 'rank7', 'rank6', 'rank5', 'rank4', 'rank3', 'rank2']);
+    expect(((mod.weeklyBoard as any)(test.anonymousViewContext()) as any[])[0].name).toBe('rank11');
+    expect((mod.myRank as any)(test.viewContext(cs[0]!.auth))[0]).toMatchObject({ monthRank: 12, monthPlayers: 12, weekRank: 12, weekPlayers: 12, weekPoints: 0 });
+    expect((mod.myRank as any)(test.viewContext(outsider.auth))[0]).toMatchObject({ monthRank: 0, weekRank: 0 });
+    // a rating change shows on the board right away, and the order catches up on the next run
+    const low: any = test.db.ladder.identity.find(cs[0]!.me().identity);
+    test.db.ladder.identity.update({ ...low, rating: 2000 });
+    expect(((refresh(test), mod.leaderboard) as any)(test.anonymousViewContext())[0]).toMatchObject({ name: 'rank0', rating: 2000 });
+    expect((mod.myRank as any)(test.viewContext(cs[0]!.auth))[0].monthRank).toBe(1);
+  });
+});
+
+describe('online count', () => {
+  it('counts players, not tabs, and the sweep corrects it', () => {
+    const { test, client } = setup();
+    const online = () => test.db.onlineNow.id.find(0)?.count ?? 0;
+    const a = client('a'), b = client('b');
+    expect(online()).toBe(2);
+    a.call(mod.onConnect); // a second tab
+    expect(online()).toBe(2);
+    a.call(mod.onDisconnect);
+    expect(online()).toBe(2); // still open in the other tab
+    a.call(mod.onDisconnect); b.call(mod.onDisconnect);
+    expect(online()).toBe(0);
+    test.db.onlineNow.id.update({ id: 0, count: 9 }); // drifted
+    test.withReducerTx(TestAuth.internal(), (ctx: any) => (mod.sweep as any)(ctx, { arg: { scheduledId: 0n } }));
+    expect(online()).toBe(0);
+  });
+});
+
+describe('admin lists worked out on request', () => {
+  const asAdmin = (c: any, fn: () => void) => {
+    const saved = config.admins;
+    config.admins = [c.me().identity.toHexString().replace(/^0x/, '').toLowerCase()];
+    try { fn(); } finally { config.admins = saved; }
+  };
+  it('refreshes at most every 5 seconds, finds anyone by name, and is staff only', () => {
+    const { test, client } = setup();
+    const x = client('x'), b = client('b');
+    b.call(mod.claimName, { name: 'bertie' });
+    const players = () => ((mod.adminPlayers as any)(test.viewContext(x.auth)) as any[]).map(p => p.name);
+    asAdmin(x, () => {
+      x.call(mod.adminRefresh);
+      expect(players()).toContain('bertie');
+      const c = client('c'); c.call(mod.claimName, { name: 'carla' });
+      x.call(mod.adminRefresh); // too soon: nothing changes
+      expect(players()).not.toContain('carla');
+      test.clock.advance(TimeDuration.fromMillis(6000));
+      x.call(mod.adminRefresh);
+      expect(players()).toContain('carla');
+      // search: a player outside the list still shows up
+      test.db.adminCache.key.update({ key: 'admin_players', json: '[]' });
+      expect(players()).toEqual([]);
+      x.call(mod.adminFind, { q: 'BERT' });
+      expect(players()).toEqual(['bertie']);
+      x.call(mod.adminFind, { q: '' });
+      expect(players()).toEqual([]);
+    });
+    expect(() => b.call(mod.adminRefresh)).toThrow();
+    expect(() => b.call(mod.adminFind, { q: 'ca' })).toThrow();
+    expect((mod.adminPlayers as any)(test.viewContext(b.auth))).toEqual([]);
+  });
+});
+
+describe('rate limits', () => {
+  it('allows 10 rooms in 10 minutes, then again after the window', () => {
+    const { test, client } = setup();
+    const a = client('a');
+    a.call(mod.claimName, { name: 'roomy' });
+    for (let i = 0; i < 10; i++) { a.call(mod.createRoom); a.call(mod.closeRoom); }
+    expect(() => a.call(mod.createRoom)).toThrow('Too many rooms');
+    test.clock.advance(TimeDuration.fromMillis(10 * 60 * 1000));
+    a.call(mod.createRoom);
+    expect(a.me().roomCode).not.toBe('');
+  });
+  it('limits friend requests per day, but accepting a request is free', () => {
+    const { client } = setup();
+    const a = client('a');
+    a.call(mod.claimName, { name: 'friendly' });
+    const others = Array.from({ length: 41 }, (_, i) => { const c = client('f' + i); c.call(mod.claimName, { name: 'pal' + i }); return c; });
+    for (let i = 0; i < 40; i++) a.call(mod.addFriend, { name: 'pal' + i });
+    expect(() => a.call(mod.addFriend, { name: 'pal40' })).toThrow('lot of friend requests');
+    others[40]!.call(mod.addFriend, { name: 'friendly' });
+    a.call(mod.addFriend, { name: 'pal40' }); // accepts theirs: not limited
   });
 });

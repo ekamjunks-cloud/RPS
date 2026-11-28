@@ -14,7 +14,7 @@ import {
   ticketHtml, titleHtml, backHtml, skinTrio, itemArt, ROAD, nextUnlock, reactionsInPack, phrasesInPack, xpForLevel, type ItemKind,
 } from './catalog';
 
-const VERSION = '2.6.10';
+const VERSION = '2.6.11';
 const REPORT_REASONS = ['Offensive name', 'Spam in chat', 'Stalling or quitting', 'Other'];
 // Contact us / privacy policy address. Put your support email here before launch.
 const SUPPORT_EMAIL = 'support@rps10.online';
@@ -2588,7 +2588,7 @@ function renderProfile() {
       + `<div class="h2hR"><small>${vs} match${vs === 1 ? '' : 'es'} · last ${sinceText(p.vsLast)}</small><small class="res-${p.vsLastResult}">${p.vsLastResult === 'win' ? 'You won the last one' : p.vsLastResult === 'loss' ? 'They won the last one' : 'The last one was a draw'}</small></div></div>`
     : `<div class="h2h none"><small>You haven't played ${esc(p.name)} yet.</small></div>`;
   html += `<h4>Last 10 matches <span class="sub">Newest first</span></h4><div class="last10">${form || '<span class="muted">No matches yet.</span>'}</div>`
-    + `<div class="pfRow">${p.favourite ? `<div class="pfMini">${mini(p.favourite)}<span><b>${p.favourite[0].toUpperCase() + p.favourite.slice(1)}</b>plays it ${p.favouritePct}%</span></div>` : ''}`
+    + `<div class="pfRow">${p.favourite ? `<div class="pfMini">${mini(p.favourite)}<span><b>${p.favourite[0].toUpperCase() + p.favourite.slice(1)}</b>opens with it ${p.favouritePct}%</span></div>` : ''}`
     + `<div class="pfMini">${skinTrio(p.skin, 'xs')}<span><b>${esc(nameOf('skin:' + p.skin))}</b>card style</span></div></div>`
     + `<h4>Awards <span class="sub">${got.size} of ${ACHIEVEMENTS.length}</span></h4>${got.size ? `<div class="pfAwards">${ACHIEVEMENTS.filter(a => got.has(a.key)).map(a => `<span class="pfAw on" title="${esc(a.name)}: ${esc(a.how)}" aria-label="${esc(a.name)}">${achIcon(a.key, 40)}</span>`).join('')}</div>` : '<p class="muted small">No awards yet.</p>'}`
     + `<p class="muted small ctr">Playing since ${new Date(microsMs(p.since)).toLocaleDateString('en', { month: 'long', year: 'numeric' })}</p>`;
@@ -2607,7 +2607,7 @@ function renderProfileCard() {
   const cell = (v: any, l: string) => `<div><b>${v}</b><small>${l}</small></div>`;
   const fav = p.favourite ? p.favourite[0].toUpperCase() + p.favourite.slice(1) : '—';
   $('profileCardBody').innerHTML = `<div class="pfHead row">${profileHead(p, 60)}</div>`
-    + `<div class="stGrid g4">${cell(played, 'Matches')}${cell(pct(p.wins, played), 'Win rate')}${cell(`${p.vsWins}–${p.vsLosses}`, 'Vs you')}${cell(fav, 'Favourite')}</div>`
+    + `<div class="stGrid g4">${cell(played, 'Matches')}${cell(pct(p.wins, played), 'Win rate')}${cell(`${p.vsWins}–${p.vsLosses}`, 'Vs you')}${cell(fav, 'Opens with')}</div>`
     + `<div class="pfActs">${profileActs(p, true)}</div>`
     + `<div class="pfFoot"><button class="linkBtn" type="button" data-act="report">Report</button><button class="linkBtn" type="button" data-act="closeCard">Close</button></div>`;
 }

@@ -4,7 +4,7 @@
 // so a modified client cannot read the opponent's hand, their selected card, or which kind they hold 4 of.
 // All game rules, timers, matchmaking and ratings run here; the client only sends intentions.
 
-import { ScheduleAt, Timestamp, type Identity } from 'spacetimedb';
+import { ScheduleAt, Timestamp, Identity } from 'spacetimedb';
 import { schema, table, t, SenderError, type InferSchema, type ReducerCtx } from 'spacetimedb/server';
 import { config } from './config';
 import {
@@ -23,6 +23,7 @@ const QUEUE_RETRY_MS = 5000;     // re-check the queue this often...
 const QUEUE_RETRIES = 3;         // ...this many times (15s), then start a bot match
 const CLEANUP_MS = 10 * 60 * 1000;      // finished games are removed after 10 minutes
 const SWEEP_EVERY_MICROS = 6n * 3600n * 1_000_000n;
+const RANK_EVERY_MICROS = 15n * 1_000_000n; // how often the boards and everyone's rank are worked out
 const GUEST_IDLE_MICROS = 30n * 24n * 3600n * 1_000_000n; // unused guest profiles are removed after 30 days
 const DAY_MICROS = 24n * 3600n * 1_000_000n;
 const HISTORY_KEEP = 20;         // matches kept in each player's history
@@ -361,6 +362,49 @@ const weekly = table(
   { identity: t.identity().primaryKey(), name: t.string(), points: t.u32(), at: t.timestamp(), board: t.u8().index('btree') }
 );
 
+// Ranks on both boards, worked out every few seconds by rankTick. Sorting a whole board inside a view would run
+// for every player online after every ranked match; this way the boards are sorted once and views read rows.
+const boardRank = table(
+  { name: 'board_rank' },
+  { identity: t.identity().primaryKey(), weekRank: t.u32(), monthRank: t.u32() }
+);
+const boardTop = table(  // the top 10 of each board: board 0 = this month (rating), 1 = this week (points)
+  { name: 'board_top' },
+  { key: t.string().primaryKey(), board: t.u8().index('btree'), pos: t.u8(), identity: t.identity() }
+);
+const boardSize = table(
+  { name: 'board_size' },
+  { id: t.u8().primaryKey(), weekPlayers: t.u32(), monthPlayers: t.u32() }
+);
+// How many players are online right now, kept as a running count (counting every player on every connect
+// would read the whole player table). The sweep sets it to the exact number every few hours.
+const onlineNow = table(
+  { name: 'online_now' },
+  { id: t.u8().primaryKey(), count: t.u32() }
+);
+// Quitting, per player with at least one quit in their last 20 matches: saved when a match ends, so the admin
+// page can list who quits a lot without reading everyone's match history.
+const quitRate = table(
+  { name: 'quit_rate' },
+  { identity: t.identity().primaryKey(), quits: t.u32(), recent: t.u32(), lastQuit: t.u64(), flagged: t.bool().index('btree') }
+);
+// The admin page's big lists (players, new players, retention, sales, totals), worked out when staff ask for a
+// refresh rather than every time any player changes. Private: only the admin views read it.
+const adminCache = table(
+  { name: 'admin_cache' },
+  { key: t.string().primaryKey(), json: t.string() }
+);
+// How often each player did a limited action lately (rooms, friend requests, invites, reports), so one person
+// can't flood the server or other players. Old windows are cleared by the sweep.
+const rateLimit = table(
+  { name: 'rate_limit' },
+  { key: t.string().primaryKey(), start: t.u64(), count: t.u32() }
+);
+const rankTimer = table(
+  { name: 'rank_timer' },
+  { scheduledId: t.u64().primaryKey().autoInc(), scheduledAt: t.scheduleAt() }
+);
+
 // "Report a bug" from Settings, for you to read on the admin page.
 const bug = table(
   { name: 'bug' },
@@ -504,6 +548,7 @@ const spacetimedb = schema({
   stats, history, achievement, season, dailyStat, look, friend, invite, report, watcher,
   wallet, owned, weekly, bug, dayCount, notice,
   hourCount, activity, dealOverride, event, adminLog, staff, adminFocus, profileFocus, flagCase, staffNote, warning,
+  boardRank, boardTop, boardSize, rankTimer, onlineNow, quitRate, adminCache, rateLimit,
 });
 export default spacetimedb;
 
@@ -731,11 +776,15 @@ function bump(ctx: Ctx, add: Partial<Record<keyof DayNums, number>>) {
   if (ctx.db.dayCount.day.find(day)) ctx.db.dayCount.day.update(next); else ctx.db.dayCount.insert(next);
 }
 const bumpDay = (ctx: Ctx, matches: number, newPlayers: number) => bump(ctx, { matches, newPlayers });
+const onlineCount = (ctx: Ctx) => ctx.db.onlineNow.id.find(0)?.count ?? 0;
+function setOnline(ctx: Ctx, count: number) {
+  const row = { id: 0, count: Math.max(0, count) };
+  if (ctx.db.onlineNow.id.find(0)) ctx.db.onlineNow.id.update(row); else ctx.db.onlineNow.insert(row);
+}
 /** Counts matches this hour, and the most players online at once. */
 function bumpHour(ctx: Ctx, matches: number) {
   const hour = Number(nowMicros(ctx) / HOUR_MICROS);
-  let online = 0;
-  if (!matches) for (const p of ctx.db.player.iter()) if (p.conns > 0) online++;
+  const online = matches ? 0 : onlineCount(ctx);
   const row = ctx.db.hourCount.hour.find(hour);
   if (row) ctx.db.hourCount.hour.update({ ...row, matches: row.matches + matches, peakOnline: Math.max(row.peakOnline, online) });
   else ctx.db.hourCount.insert({ hour, matches, peakOnline: online, board: 0 });
@@ -775,6 +824,7 @@ function checkSeason(ctx: Ctx) {
     for (const w of Array.from(ctx.db.weekly.iter())) ctx.db.weekly.identity.delete(w.identity);
     row = { ...row, week };
     ctx.db.season.id.update(row);
+    refreshBoards(ctx);
   }
   if (row.key === key) return;
   const ranked = Array.from(ctx.db.ladder.iter()).sort((a, b) => b.rating - a.rating);
@@ -787,6 +837,7 @@ function checkSeason(ctx: Ctx) {
   }
   const top = ranked[0];
   ctx.db.season.id.update({ ...row, key, champ: top ? top.name : '', champRating: top ? top.rating : 0 });
+  refreshBoards(ctx);
 }
 
 /** Saves a finished match to a player's history and stats, and hands out any achievements it earned. */
@@ -805,6 +856,7 @@ function recordMatch(ctx: Ctx, g: GameRow, seat: number, p: PlayerRow, ratingCha
   });
   const old = Array.from(ctx.db.history.identity.filter(p.identity)).sort((a, b) => (a.id < b.id ? -1 : 1));
   for (const h of old.slice(0, Math.max(0, old.length - HISTORY_KEEP))) ctx.db.history.id.delete(h.id);
+  saveQuitRate(ctx, p.identity);
 
   const s = statsOf(ctx, p.identity);
   const plays = [s.plays0, s.plays1, s.plays2], wins = [s.wins0, s.wins1, s.wins2], opens = [s.opens0, s.opens1, s.opens2];
@@ -1326,6 +1378,7 @@ export const createRoom = spacetimedb.reducer(ctx => {
   assertFree(ctx, p);
   assertNotBanned(ctx, p);
   assertOpen(ctx);
+  limit(ctx, p.identity, 'room');
   openRoom(ctx, stopWaiting(ctx, p));
 });
 
@@ -1506,6 +1559,25 @@ function relation(ctx: Ctx, owner: Identity, other: Identity) {
   for (const f of ctx.db.friend.owner.filter(owner)) if (f.other.isEqual(other)) return f;
   return undefined;
 }
+const MIN_MICROS = 60_000_000n;
+const LIMITS = {
+  room: { max: 10, window: 10n * MIN_MICROS, msg: 'Too many rooms at once. Try again in a few minutes.' },
+  friend: { max: 40, window: DAY_MICROS, msg: 'That is a lot of friend requests for one day. Try again tomorrow.' },
+  invite: { max: 30, window: 10n * MIN_MICROS, msg: 'Too many invites at once. Try again in a few minutes.' },
+  report: { max: 20, window: DAY_MICROS, msg: 'Thanks! You have sent a lot of reports today. Try again tomorrow.' },
+} as const;
+/** Counts one use of a limited action; refuses it once the player has used up the window. */
+function limit(ctx: Ctx, who: Identity, action: keyof typeof LIMITS) {
+  const l = LIMITS[action], key = `${hexOf(who)}:${action}`, now = nowMicros(ctx);
+  const cur = ctx.db.rateLimit.key.find(key);
+  if (!cur || now - cur.start >= l.window) {
+    const row = { key, start: now, count: 1 };
+    if (cur) ctx.db.rateLimit.key.update(row); else ctx.db.rateLimit.insert(row);
+    return;
+  }
+  if (cur.count >= l.max) throw new SenderError(l.msg);
+  ctx.db.rateLimit.key.update({ ...cur, count: cur.count + 1 });
+}
 function befriend(ctx: Ctx, p: PlayerRow, o: PlayerRow) {
   if (o.identity.isEqual(p.identity)) throw new SenderError("That's you!");
   const mine = relation(ctx, p.identity, o.identity);
@@ -1520,6 +1592,7 @@ function befriend(ctx: Ctx, p: PlayerRow, o: PlayerRow) {
   }
   if (Array.from(ctx.db.friend.owner.filter(p.identity)).length >= FRIENDS_MAX) throw new SenderError('Your friends list is full');
   if (Array.from(ctx.db.friend.owner.filter(o.identity)).length >= FRIENDS_MAX) throw new SenderError(`${o.name}'s friends list is full`);
+  limit(ctx, p.identity, 'friend');
   ctx.db.friend.insert({ id: 0n, owner: p.identity, other: o.identity, state: 'out', at: ctx.timestamp });
   ctx.db.friend.insert({ id: 0n, owner: o.identity, other: p.identity, state: 'in', at: ctx.timestamp });
 }
@@ -1580,6 +1653,7 @@ export const viewProfile = spacetimedb.reducer({ name: t.string() }, (ctx, { nam
 export const inviteFriend = spacetimedb.reducer({ other: t.identity() }, (ctx, { other }) => {
   let p = me(ctx);
   assertFree(ctx, p);
+  limit(ctx, p.identity, 'invite');
   const f = relation(ctx, p.identity, other);
   if (!f || f.state !== 'friends') throw new SenderError('You can only invite friends');
   const o = ctx.db.player.identity.find(other);
@@ -1599,6 +1673,7 @@ export const dismissInvite = spacetimedb.reducer({ id: t.u64() }, (ctx, { id }) 
 export const reportPlayer = spacetimedb.reducer({ reason: t.string() }, (ctx, { reason }) => {
   const p = me(ctx);
   if (!REPORT_REASONS.includes(reason)) throw new SenderError('Pick a reason');
+  limit(ctx, p.identity, 'report');
   const { g, o } = opponentOf(ctx, p);
   for (const r of ctx.db.report.reporter.filter(p.identity)) if (r.gameId === g.id) throw new SenderError('You already reported this player');
   const seatO = seatOf(g, o.identity);
@@ -1894,6 +1969,10 @@ export const onConnect = spacetimedb.clientConnected(ctx => {
   if (ctx.db.sweepTimer.count() === 0n) {
     ctx.db.sweepTimer.insert({ scheduledId: 0n, scheduledAt: ScheduleAt.interval(SWEEP_EVERY_MICROS) });
   }
+  if (ctx.db.rankTimer.count() === 0n) {
+    ctx.db.rankTimer.insert({ scheduledId: 0n, scheduledAt: ScheduleAt.interval(RANK_EVERY_MICROS) });
+    refreshBoards(ctx);
+  }
   checkSeason(ctx);
   const p = ctx.db.player.identity.find(ctx.sender);
   if (!p) {
@@ -1909,11 +1988,13 @@ export const onConnect = spacetimedb.clientConnected(ctx => {
       conns: 1, gameId: 0n, waiting: '', roomCode: '', createdAt: ctx.timestamp, lastSeen: ctx.timestamp, banned: false,
       banUntil: 0n, banReason: '', mutedUntil: 0n, signIn: signInOf(ctx),
     });
+    setOnline(ctx, onlineCount(ctx) + 1);
     bumpDay(ctx, 0, 1);
     markActive(ctx, ctx.sender);
     bumpHour(ctx, 0);
     return;
   }
+  if (p.conns === 0) setOnline(ctx, onlineCount(ctx) + 1); // their first tab or device
   ctx.db.player.identity.update({ ...p, conns: p.conns + 1, lastSeen: ctx.timestamp, signIn: signInOf(ctx) || p.signIn });
   markActive(ctx, ctx.sender);
   backfillRankAwards(ctx, p);
@@ -1929,6 +2010,7 @@ export const onConnect = spacetimedb.clientConnected(ctx => {
 export const onDisconnect = spacetimedb.clientDisconnected(ctx => {
   let p = ctx.db.player.identity.find(ctx.sender);
   if (!p) return;
+  if (p.conns === 1) setOnline(ctx, onlineCount(ctx) - 1); // their last tab or device
   p = { ...p, conns: p.conns > 0 ? p.conns - 1 : 0, lastSeen: ctx.timestamp };
   ctx.db.player.identity.update(p);
   if (p.conns > 0) return; // still open in another tab
@@ -1954,6 +2036,12 @@ export const sweep = spacetimedb.reducer({ onSchedule: sweepTimer }, { arg: swee
   for (const p of Array.from(ctx.db.player.iter())) {
     if (p.conns > 0 && p.lastSeen.microsSinceUnixEpoch < stale && !liveGame(ctx, p)) ctx.db.player.identity.update({ ...p, conns: 0 });
   }
+  let online = 0;
+  for (const p of ctx.db.player.iter()) if (p.conns > 0) online++;
+  setOnline(ctx, online); // the running count, corrected
+  rebuildQuitRates(ctx); // quit counts, exact again
+  const nowM = nowMicros(ctx);
+  for (const r of Array.from(ctx.db.rateLimit.iter())) if (nowM - r.start >= DAY_MICROS) ctx.db.rateLimit.key.delete(r.key);
   for (const p of Array.from(ctx.db.player.iter())) {
     if (p.isGuest && p.conns === 0 && p.gameId === 0n && p.lastSeen.microsSinceUnixEpoch < cutoff) {
       ctx.db.player.identity.delete(p.identity);
@@ -2245,15 +2333,54 @@ const leaderRow = t.row('LeaderRow', {
   identity: t.identity(), name: t.string(), rating: t.i32(), avatar: t.string(), frame: t.string(), title: t.string(),
 });
 
-// This month's top 10 by rating. Same for everyone, so Spacetime computes it once and shares it.
+const byRating = (a: { rating: number; identity: Identity }, b: { rating: number; identity: Identity }) =>
+  b.rating - a.rating || (hexOf(a.identity) < hexOf(b.identity) ? -1 : 1);
+/**
+ * Works out both boards once: everyone's place, the top 10s and how many are on each. Runs every 15 seconds and
+ * right after a new week or season. Only rows that changed are written, so views re-run only for those players.
+ */
+function refreshBoards(ctx: Ctx) {
+  const months = Array.from(ctx.db.ladder.board.filter(0)).sort(byRating);
+  const weeks = Array.from(ctx.db.weekly.board.filter(0)).sort(byPoints);
+  const want = new Map<string, { identity: Identity; weekRank: number; monthRank: number }>();
+  const entry = (id: Identity) => { const k = hexOf(id); let e = want.get(k); if (!e) { e = { identity: id, weekRank: 0, monthRank: 0 }; want.set(k, e); } return e; };
+  months.forEach((l, i) => { entry(l.identity).monthRank = i + 1; });
+  weeks.forEach((w, i) => { entry(w.identity).weekRank = i + 1; });
+  for (const r of Array.from(ctx.db.boardRank.iter())) {
+    const k = hexOf(r.identity), e = want.get(k);
+    if (!e) ctx.db.boardRank.identity.delete(r.identity);
+    else if (e.weekRank !== r.weekRank || e.monthRank !== r.monthRank) ctx.db.boardRank.identity.update(e);
+    want.delete(k);
+  }
+  for (const e of want.values()) ctx.db.boardRank.insert(e);
+  const setTop = (board: number, ids: Identity[]) => {
+    for (let pos = 0; pos < 10; pos++) {
+      const key = `${board}:${pos}`, cur = ctx.db.boardTop.key.find(key), id = ids[pos];
+      if (!id) { if (cur) ctx.db.boardTop.key.delete(key); continue; }
+      if (!cur) ctx.db.boardTop.insert({ key, board, pos, identity: id });
+      else if (!cur.identity.isEqual(id)) ctx.db.boardTop.key.update({ ...cur, identity: id });
+    }
+  };
+  setTop(0, months.slice(0, 10).map(l => l.identity));
+  setTop(1, weeks.slice(0, 10).map(w => w.identity));
+  const size = { id: 0, weekPlayers: weeks.length, monthPlayers: months.length };
+  const cur = ctx.db.boardSize.id.find(0);
+  if (!cur) ctx.db.boardSize.insert(size);
+  else if (cur.weekPlayers !== size.weekPlayers || cur.monthPlayers !== size.monthPlayers) ctx.db.boardSize.id.update(size);
+}
+export const rankTick = spacetimedb.reducer({ onSchedule: rankTimer }, { arg: rankTimer.rowType }, ctx => { refreshBoards(ctx); });
+const topOf = (ctx: any, board: number) => Array.from(ctx.db.boardTop.board.filter(board) as Iterable<{ pos: number; identity: Identity }>).sort((a, b) => a.pos - b.pos);
+
+// This month's top 10 by rating (the order is worked out by rankTick; ratings and looks are live).
 export const leaderboard = spacetimedb.anonymousView({ name: 'leaderboard', public: true }, t.array(leaderRow), ctx => {
-  return Array.from(ctx.db.ladder.board.filter(0))
-    .sort((a, b) => b.rating - a.rating)
-    .slice(0, 10)
-    .map(l => {
-      const k = lookFields(ctx, l.identity);
-      return { identity: l.identity, name: l.name, rating: l.rating, avatar: k.avatar, frame: k.frame, title: k.title };
-    });
+  const out: any[] = [];
+  for (const top of topOf(ctx, 0)) {
+    const l = ctx.db.ladder.identity.find(top.identity);
+    if (!l) continue;
+    const k = lookFields(ctx, l.identity);
+    out.push({ identity: l.identity, name: l.name, rating: l.rating, avatar: k.avatar, frame: k.frame, title: k.title });
+  }
+  return out;
 });
 
 const weeklyRow = t.row('WeeklyRow', {
@@ -2264,27 +2391,27 @@ const byPoints = (a: { points: number; at: Timestamp }, b: { points: number; at:
 
 // This week's top 10 by points. Ties go to whoever got there first.
 export const weeklyBoard = spacetimedb.anonymousView({ name: 'weekly_board', public: true }, t.array(weeklyRow), ctx => {
-  return Array.from(ctx.db.weekly.board.filter(0))
-    .sort(byPoints)
-    .slice(0, 10)
-    .map(w => {
-      const k = lookFields(ctx, w.identity);
-      return { identity: w.identity, name: w.name, points: w.points, avatar: k.avatar, frame: k.frame, title: k.title };
-    });
+  const out: any[] = [];
+  for (const top of topOf(ctx, 1)) {
+    const w = ctx.db.weekly.identity.find(top.identity);
+    if (!w) continue;
+    const k = lookFields(ctx, w.identity);
+    out.push({ identity: w.identity, name: w.name, points: w.points, avatar: k.avatar, frame: k.frame, title: k.title });
+  }
+  return out;
 });
 
 const myRankRow = t.row('MyRankRow', {
   weekRank: t.u32(), weekPoints: t.u32(), weekPlayers: t.u32(), monthRank: t.u32(), monthPlayers: t.u32(),
 });
-/** Where you are on both boards (rank 0 = not on it yet). */
+/** Where you are on both boards (rank 0 = not on it yet). Places come from rankTick; your points are live. */
 export const myRank = spacetimedb.view({ name: 'my_rank', public: true }, t.array(myRankRow), ctx => {
-  const weeks = Array.from(ctx.db.weekly.board.filter(0)).sort(byPoints);
-  const months = Array.from(ctx.db.ladder.board.filter(0)).sort((a, b) => b.rating - a.rating);
-  const wi = weeks.findIndex(w => w.identity.isEqual(ctx.sender));
-  const mi = months.findIndex(m => m.identity.isEqual(ctx.sender));
+  const r = ctx.db.boardRank.identity.find(ctx.sender);
+  const w = ctx.db.weekly.identity.find(ctx.sender);
+  const size = ctx.db.boardSize.id.find(0);
   return [{
-    weekRank: wi + 1, weekPoints: wi >= 0 ? weeks[wi]!.points : 0, weekPlayers: weeks.length,
-    monthRank: mi + 1, monthPlayers: months.length,
+    weekRank: w && r ? r.weekRank : 0, weekPoints: w ? w.points : 0, weekPlayers: size ? size.weekPlayers : 0,
+    monthRank: ctx.db.ladder.identity.find(ctx.sender) && r ? r.monthRank : 0, monthPlayers: size ? size.monthPlayers : 0,
   }];
 });
 
@@ -2424,7 +2551,7 @@ const profileViewRow = t.row('ProfileViewRow', {
   rating: t.i32(), level: t.u32(), wins: t.u32(), losses: t.u32(), draws: t.u32(),
   bestStreak: t.u32(), perfects: t.u32(),
   achievements: t.string(),   // comma-separated award keys
-  favourite: t.string(),      // 'rock' | 'paper' | 'scissors' | '' (most played)
+  favourite: t.string(),      // 'rock' | 'paper' | 'scissors' | '': the card they open with most (round 1)
   favouritePct: t.u32(),
   form: t.string(),           // last 10 results, newest first: w, l or d
   vsWins: t.u32(), vsLosses: t.u32(), vsDraws: t.u32(), // your record against them
@@ -2441,9 +2568,10 @@ export const playerProfile = spacetimedb.view({ name: 'player_profile', public: 
   const isMe = o.identity.isEqual(ctx.sender);
   const st = ctx.db.stats.identity.find(o.identity);
   const k = lookFields(ctx, o.identity);
-  const plays = [st?.plays0 ?? 0, st?.plays1 ?? 0, st?.plays2 ?? 0];
-  const total = plays[0]! + plays[1]! + plays[2]!;
-  const top = plays.indexOf(Math.max(...plays));
+  // their favourite opening card: what they play most in round 1
+  const opens = [st?.opens0 ?? 0, st?.opens1 ?? 0, st?.opens2 ?? 0];
+  const total = opens[0]! + opens[1]! + opens[2]!;
+  const top = opens.indexOf(Math.max(...opens));
   const theirs = Array.from(ctx.db.history.identity.filter(o.identity)).sort((a, b) => (a.id < b.id ? 1 : -1));
   let vsWins = 0, vsLosses = 0, vsDraws = 0, vsLast = 0n, vsLastResult = '';
   if (!isMe) {
@@ -2464,7 +2592,7 @@ export const playerProfile = spacetimedb.view({ name: 'player_profile', public: 
     rating: o.rating, level: levelOf(st?.xp ?? 0).level, wins: o.wins, losses: o.losses, draws: o.draws,
     bestStreak: st?.bestStreak ?? 0, perfects: st?.perfects ?? 0,
     achievements: Array.from(ctx.db.achievement.identity.filter(o.identity), a => a.key).join(','),
-    favourite: total ? ['rock', 'paper', 'scissors'][top]! : '', favouritePct: total ? Math.round((plays[top]! / total) * 100) : 0,
+    favourite: total ? ['rock', 'paper', 'scissors'][top]! : '', favouritePct: total ? Math.round((opens[top]! / total) * 100) : 0,
     form: theirs.slice(0, 10).map(h => h.result[0]).join(''),
     vsWins, vsLosses, vsDraws, vsLast, vsLastResult,
     relation, online: close && o.conns > 0, playing: !!g && !g.over, lastPlayed: close ? lastPlayedOf(ctx, o.identity) : 0n,
@@ -2547,6 +2675,20 @@ const reportsAgainst = (ctx: any) => {
   return m;
 };
 /** How many of a player's recent matches they quit or dropped out of. */
+const AUTO_QUITS = 5; // quitting this many of their last 20 matches flags a player
+/** Works out how often a player quit lately (from their last 20 matches) and saves it in quit_rate. */
+function saveQuitRate(ctx: Ctx, who: Identity) {
+  let quits = 0, recent = 0, lastQuit = 0n;
+  for (const h of ctx.db.history.identity.filter(who)) {
+    recent++;
+    if (h.result === 'loss' && h.reason !== 'points') { quits++; if (h.at.microsSinceUnixEpoch > lastQuit) lastQuit = h.at.microsSinceUnixEpoch; }
+  }
+  const cur = ctx.db.quitRate.identity.find(who);
+  if (!quits) { if (cur) ctx.db.quitRate.identity.delete(who); return; }
+  const row = { identity: who, quits, recent, lastQuit, flagged: quits >= AUTO_QUITS };
+  if (!cur) ctx.db.quitRate.insert(row);
+  else if (cur.quits !== quits || cur.recent !== recent || cur.lastQuit !== lastQuit) ctx.db.quitRate.identity.update(row);
+}
 function quitsOf(ctx: any, who: Identity) {
   let quits = 0, n = 0;
   for (const h of ctx.db.history.identity.filter(who)) { n++; if (h.result === 'loss' && h.reason !== 'points') quits++; }
@@ -2596,7 +2738,7 @@ export const adminHours = spacetimedb.view({ name: 'admin_hours', public: true }
 
 const adminRetentionRow = t.row('AdminRetentionRow', { day: t.u32(), joined: t.u32(), d1: t.u32(), d7: t.u32() });
 /** For each of the last 30 days: players who joined, and how many came back the next day and a week later. */
-export const adminRetention = spacetimedb.view({ name: 'admin_retention', public: true }, t.array(adminRetentionRow), ctx => {
+function adminRetentionBuild(ctx: any): any[] {
   if (!isMod(ctx, ctx.sender)) return [];
   const s = ctx.db.season.id.find(0);
   const today = s ? s.day : 0;
@@ -2612,13 +2754,14 @@ export const adminRetention = spacetimedb.view({ name: 'admin_retention', public
     rows.set(d, row);
   }
   return Array.from(rows.values());
-});
+}
+export const adminRetention = spacetimedb.view({ name: 'admin_retention', public: true }, t.array(adminRetentionRow), ctx => (isMod(ctx, ctx.sender) ? cachedRows(ctx, 'admin_retention') : []));
 
 const adminSummaryRow = t.row('AdminSummaryRow', {
   players: t.u32(), accounts: t.u32(), online: t.u32(), inMatch: t.u32(), activeToday: t.u32(), banned: t.u32(), coinsInWallets: t.u64(),
   queued: t.u32(), liveMatches: t.u32(),
 });
-export const adminSummary = spacetimedb.view({ name: 'admin_summary', public: true }, t.array(adminSummaryRow), ctx => {
+function adminSummaryBuild(ctx: any): any[] {
   if (!isMod(ctx, ctx.sender)) return [];
   const s = ctx.db.season.id.find(0);
   const today = s ? s.day : 0;
@@ -2636,6 +2779,11 @@ export const adminSummary = spacetimedb.view({ name: 'admin_summary', public: tr
   let liveMatches = 0;
   for (const g of ctx.db.game.iter()) if (!g.over) liveMatches++;
   return [{ players, accounts, online, inMatch, activeToday, banned, coinsInWallets: coins, queued: Number(ctx.db.queueEntry.count()), liveMatches }];
+}
+export const adminSummary = spacetimedb.view({ name: 'admin_summary', public: true }, t.array(adminSummaryRow), ctx => {
+  if (!isMod(ctx, ctx.sender)) return [];
+  // totals from the last refresh, with the live numbers that are cheap to read
+  return cachedRows(ctx, 'admin_summary').map(r => ({ ...r, online: ctx.db.onlineNow.id.find(0)?.count ?? r.online, queued: Number(ctx.db.queueEntry.count()) }));
 });
 
 const adminPlayerRow = t.row('AdminPlayerRow', {
@@ -2644,13 +2792,14 @@ const adminPlayerRow = t.row('AdminPlayerRow', {
   reports: t.u32(), quits: t.u32(), recent: t.u32(), role: t.string(), signIn: t.string(),
 });
 /** Every player, most recently seen first (up to 2,000), with flags worked out from reports and quitting. */
-export const adminPlayers = spacetimedb.view({ name: 'admin_players', public: true }, t.array(adminPlayerRow), ctx => {
+/** The admin list: the most recently seen players, or (with `only`) just those players, for a search. */
+function adminPlayersBuild(ctx: any, only?: Set<string>): any[] {
   if (!isMod(ctx, ctx.sender)) return [];
   const count = reportsAgainst(ctx);
-  return Array.from(ctx.db.player.iter())
-    .sort((a, b) => (a.lastSeen.microsSinceUnixEpoch < b.lastSeen.microsSinceUnixEpoch ? 1 : -1))
-    .slice(0, 2000)
-    .map(p => {
+  const list: any[] = only ? Array.from(only, h => ctx.db.player.identity.find(Identity.fromString(h))).filter(Boolean)
+    : Array.from(ctx.db.player.iter() as Iterable<any>).sort((a, b) => (a.lastSeen.microsSinceUnixEpoch < b.lastSeen.microsSinceUnixEpoch ? 1 : -1)).slice(0, ADMIN_LIST);
+  return list
+    .map((p: any) => {
       const q = quitsOf(ctx, p.identity);
       return {
         name: p.name, isGuest: p.isGuest, level: levelOf(ctx.db.stats.identity.find(p.identity)?.xp ?? 0).level, rating: p.rating,
@@ -2661,6 +2810,13 @@ export const adminPlayers = spacetimedb.view({ name: 'admin_players', public: tr
         signIn: p.signIn,
       };
     });
+}
+export const adminPlayers = spacetimedb.view({ name: 'admin_players', public: true }, t.array(adminPlayerRow), ctx => {
+  if (!isMod(ctx, ctx.sender)) return [];
+  // the most recently seen players from the last refresh, plus this staff member's latest search
+  const found = cachedRows(ctx, 'find:' + hexOf(ctx.sender));
+  const names = new Set(found.map(r => r.name));
+  return [...found, ...cachedRows(ctx, 'admin_players').filter(r => !names.has(r.name))];
 });
 
 const adminProfileRow = t.row('AdminProfileRow', {
@@ -2718,7 +2874,7 @@ export const adminProfile = spacetimedb.view({ name: 'admin_profile', public: tr
 
 const adminSaleRow = t.row('AdminSaleRow', { item: t.string(), sold: t.u32(), last7: t.u32(), onDeal: t.u32() });
 /** How many of each Store item have been bought: in total, in the last 7 days, and on the day it was the deal. */
-export const adminSales = spacetimedb.view({ name: 'admin_sales', public: true }, t.array(adminSaleRow), ctx => {
+function adminSalesBuild(ctx: any): any[] {
   if (!isMod(ctx, ctx.sender)) return [];
   const s = ctx.db.season.id.find(0);
   const today = s ? s.day : 0;
@@ -2732,7 +2888,8 @@ export const adminSales = spacetimedb.view({ name: 'admin_sales', public: true }
     m.set(o.item, row);
   }
   return Array.from(m.values());
-});
+}
+export const adminSales = spacetimedb.view({ name: 'admin_sales', public: true }, t.array(adminSaleRow), ctx => (isMod(ctx, ctx.sender) ? cachedRows(ctx, 'admin_sales') : []));
 
 const adminDealRow = t.row('AdminDealRow', { daysFromToday: t.u32(), item: t.string(), picked: t.bool() });
 /** The Store deals for today and the next 6 days. */
@@ -2767,10 +2924,15 @@ const adminStaffRow = t.row('AdminStaffRow', { name: t.string(), role: t.string(
 export const adminStaff = spacetimedb.view({ name: 'admin_staff', public: true }, t.array(adminStaffRow), ctx => {
   if (!isMod(ctx, ctx.sender)) return [];
   const out: any[] = [];
-  for (const p of ctx.db.player.iter()) {
-    const fixed = config.admins.includes(hexOf(p.identity));
-    const role = fixed ? 'admin' : ctx.db.staff.identity.find(p.identity)?.role;
-    if (role) out.push({ name: p.name, role, fixed, online: p.conns > 0 });
+  const seen = new Set<string>();
+  for (const hex of config.admins) {
+    const p = ctx.db.player.identity.find(Identity.fromString(hex));
+    if (p) { seen.add(hex); out.push({ name: p.name, role: 'admin', fixed: true, online: p.conns > 0 }); }
+  }
+  for (const st of ctx.db.staff.iter()) {
+    if (seen.has(hexOf(st.identity))) continue;
+    const p = ctx.db.player.identity.find(st.identity);
+    if (p && st.role) out.push({ name: p.name, role: st.role, fixed: false, online: p.conns > 0 });
   }
   return out;
 });
@@ -2782,18 +2944,12 @@ type ReportRow = NonNullable<ReturnType<Ctx['db']['report']['id']['find']>>;
 function closeReport(ctx: Ctx, r: ReportRow, outcome: string, note: string) {
   ctx.db.report.id.update({ ...r, status: 'closed', outcome, closedBy: staffName(ctx), closedAt: nowMicros(ctx), note: note.slice(0, 300) });
 }
-const AUTO_QUITS = 5; // quitting this many of their last 20 matches flags a player
-/** When the player last quit a match (microseconds), or 0. */
-function lastQuitAt(ctx: any, who: Identity): bigint {
-  let at = 0n;
-  for (const h of ctx.db.history.identity.filter(who)) if (h.result === 'loss' && h.reason !== 'points' && h.at.microsSinceUnixEpoch > at) at = h.at.microsSinceUnixEpoch;
-  return at;
-}
 /** An auto-flag is open while they quit a lot and staff haven't closed it since their latest quit. */
 function autoFlagOpen(ctx: any, who: Identity): { open: boolean; quits: number; recent: number; since: bigint } {
-  const q = quitsOf(ctx, who);
+  const r = ctx.db.quitRate.identity.find(who);
+  const q = { quits: r ? r.quits : 0, recent: r ? r.recent : 0 };
   if (q.quits < AUTO_QUITS) return { open: false, ...q, since: 0n };
-  const last = lastQuitAt(ctx, who);
+  const last: bigint = r!.lastQuit;
   for (const f of ctx.db.flagCase.target.filter(who)) if (f.at.microsSinceUnixEpoch >= last) return { open: false, ...q, since: last };
   return { open: true, ...q, since: last };
 }
@@ -2992,7 +3148,9 @@ export const adminCases = spacetimedb.view({ name: 'admin_cases', public: true }
     id: `a${f.id}`, kind: 'auto', target: nameOfId(f.target, f.targetName), reason: f.reason, by: 'auto', at: f.at.microsSinceUnixEpoch,
     status: 'closed', outcome: f.outcome, closedBy: f.closedBy, closedAt: f.at.microsSinceUnixEpoch, note: f.note, chat: '',
   });
-  for (const p of ctx.db.player.iter()) {
+  for (const qr of ctx.db.quitRate.flagged.filter(true)) {
+    const p = ctx.db.player.identity.find(qr.identity);
+    if (!p) continue;
     const a = autoFlagOpen(ctx, p.identity);
     if (a.open) out.push({ id: `q${p.name}`, kind: 'auto', target: p.name, reason: `Quit ${a.quits} of last ${a.recent} matches`, by: 'auto', at: a.since, status: 'open', outcome: '', closedBy: '', closedAt: 0n, note: '', chat: '' });
   }
@@ -3011,7 +3169,7 @@ const adminNewRow = t.row('AdminNewRow', {
   tutorialDone: t.bool(), practiceDone: t.bool(), matches: t.u32(), onlineMatches: t.u32(), online: t.bool(),
 });
 /** Everyone who joined in the last 60 days, with what they did. */
-export const adminNewPlayers = spacetimedb.view({ name: 'admin_new_players', public: true }, t.array(adminNewRow), ctx => {
+function adminNewPlayersBuild(ctx: any): any[] {
   if (!isMod(ctx, ctx.sender)) return [];
   const s = ctx.db.season.id.find(0);
   const from = (s ? s.day : 0) - 60;
@@ -3024,10 +3182,11 @@ export const adminNewPlayers = spacetimedb.view({ name: 'admin_new_players', pub
       practiceDone: p.practiceDone, matches: p.wins + p.losses + p.draws, onlineMatches: online, online: p.conns > 0 });
   }
   return out;
-});
+}
+export const adminNewPlayers = spacetimedb.view({ name: 'admin_new_players', public: true }, t.array(adminNewRow), ctx => (isMod(ctx, ctx.sender) ? cachedRows(ctx, 'admin_new_players') : []));
 const adminTierRow = t.row('AdminTierRow', { bronze: t.u32(), silver: t.u32(), gold: t.u32(), diamond: t.u32(), leader: t.string(), leaderRating: t.i32() });
 /** How this month's ranked players spread over the ranks. */
-export const adminTiers = spacetimedb.view({ name: 'admin_tiers', public: true }, t.array(adminTierRow), ctx => {
+function adminTiersBuild(ctx: any): any[] {
   if (!isMod(ctx, ctx.sender)) return [];
   let bronze = 0, silver = 0, gold = 0, diamond = 0, leader = '', leaderRating = 0;
   for (const l of ctx.db.ladder.iter()) {
@@ -3035,4 +3194,70 @@ export const adminTiers = spacetimedb.view({ name: 'admin_tiers', public: true }
     if (l.rating > leaderRating || !leader) { leader = l.name; leaderRating = l.rating; }
   }
   return [{ bronze, silver, gold, diamond, leader, leaderRating }];
+}
+export const adminTiers = spacetimedb.view({ name: 'admin_tiers', public: true }, t.array(adminTierRow), ctx => (isMod(ctx, ctx.sender) ? cachedRows(ctx, 'admin_tiers') : []));
+
+// ---------- admin page: lists worked out on request (see admin_cache) ----------
+const ADMIN_LIST = 1000;          // most recently seen players in the admin list (search finds anyone else)
+const ADMIN_REFRESH_MICROS = 5_000_000n;
+/** Rows to JSON and back: times and big numbers are tagged so they come back as the same types. */
+function encodeRows(rows: any[]): string {
+  return JSON.stringify(rows.map(r => {
+    const o: any = {};
+    for (const [k, v] of Object.entries(r)) {
+      const ts = v && typeof v === 'object' && typeof (v as any).microsSinceUnixEpoch === 'bigint';
+      o[k] = ts ? { $t: (v as any).microsSinceUnixEpoch.toString() } : typeof v === 'bigint' ? { $b: v.toString() } : v;
+    }
+    return o;
+  }));
+}
+function cachedRows(ctx: any, key: string): any[] {
+  const row = ctx.db.adminCache.key.find(key);
+  if (!row) return [];
+  return (JSON.parse(row.json) as any[]).map(r => {
+    for (const [k, v] of Object.entries(r)) if (v && typeof v === 'object') { const x = v as any; if ('$t' in x) r[k] = new Timestamp(BigInt(x.$t)); else if ('$b' in x) r[k] = BigInt(x.$b); }
+    return r;
+  });
+}
+function putCache(ctx: Ctx, key: string, json: string) {
+  const cur = ctx.db.adminCache.key.find(key);
+  if (!cur) ctx.db.adminCache.insert({ key, json });
+  else if (cur.json !== json) ctx.db.adminCache.key.update({ key, json });
+}
+/** Saves quit_rate for every player (once after this update, and with each sweep to stay exact). */
+function rebuildQuitRates(ctx: Ctx) {
+  const seen = new Set<string>();
+  for (const h of ctx.db.history.iter()) {
+    const k = hexOf(h.identity);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    saveQuitRate(ctx, h.identity);
+  }
+  for (const r of Array.from(ctx.db.quitRate.iter())) if (!seen.has(hexOf(r.identity))) ctx.db.quitRate.identity.delete(r.identity);
+}
+/** Staff: brings the admin page's lists up to date (at most every 5 seconds; more often does nothing). */
+export const adminRefresh = spacetimedb.reducer(ctx => {
+  mod(ctx);
+  const now = nowMicros(ctx);
+  const last = ctx.db.adminCache.key.find('at');
+  if (last && now - BigInt(last.json) < ADMIN_REFRESH_MICROS) return;
+  if (!ctx.db.adminCache.key.find('quit_rates')) { rebuildQuitRates(ctx); putCache(ctx, 'quit_rates', '1'); }
+  putCache(ctx, 'admin_players', encodeRows(adminPlayersBuild(ctx)));
+  putCache(ctx, 'admin_new_players', encodeRows(adminNewPlayersBuild(ctx)));
+  putCache(ctx, 'admin_retention', encodeRows(adminRetentionBuild(ctx)));
+  putCache(ctx, 'admin_summary', encodeRows(adminSummaryBuild(ctx)));
+  putCache(ctx, 'admin_sales', encodeRows(adminSalesBuild(ctx)));
+  putCache(ctx, 'admin_tiers', encodeRows(adminTiersBuild(ctx)));
+  putCache(ctx, 'at', now.toString());
+});
+/** Staff: finds players by name anywhere (the list only holds the most recent ones). '' clears the search. */
+export const adminFind = spacetimedb.reducer({ q: t.string() }, (ctx, { q }) => {
+  mod(ctx);
+  const key = 'find:' + hexOf(ctx.sender);
+  const term = q.trim().toLowerCase();
+  if (term.length < 2) { if (ctx.db.adminCache.key.find(key)) ctx.db.adminCache.key.delete(key); return; }
+  const hits: any[] = [];
+  for (const p of ctx.db.player.iter()) { if (p.nameKey.includes(term)) hits.push(p); if (hits.length >= 100) break; }
+  const ids = new Set(hits.map(p => hexOf(p.identity)));
+  putCache(ctx, key, encodeRows(adminPlayersBuild(ctx, ids)));
 });

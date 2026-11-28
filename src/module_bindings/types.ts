@@ -44,6 +44,12 @@ export type AdminBug = __Infer<typeof AdminBug>;
 export const AdminBugs = __t.object("AdminBugs", {});
 export type AdminBugs = __Infer<typeof AdminBugs>;
 
+export const AdminCache = __t.object("AdminCache", {
+  key: __t.string(),
+  json: __t.string(),
+});
+export type AdminCache = __Infer<typeof AdminCache>;
+
 export const AdminCaseRow = __t.object("AdminCaseRow", {
   id: __t.string(),
   kind: __t.string(),
@@ -331,6 +337,28 @@ export type AdminTierRow = __Infer<typeof AdminTierRow>;
 
 export const AdminTiers = __t.object("AdminTiers", {});
 export type AdminTiers = __Infer<typeof AdminTiers>;
+
+export const BoardRank = __t.object("BoardRank", {
+  identity: __t.identity(),
+  weekRank: __t.u32(),
+  monthRank: __t.u32(),
+});
+export type BoardRank = __Infer<typeof BoardRank>;
+
+export const BoardSize = __t.object("BoardSize", {
+  id: __t.u8(),
+  weekPlayers: __t.u32(),
+  monthPlayers: __t.u32(),
+});
+export type BoardSize = __Infer<typeof BoardSize>;
+
+export const BoardTop = __t.object("BoardTop", {
+  key: __t.string(),
+  board: __t.u8(),
+  pos: __t.u8(),
+  identity: __t.identity(),
+});
+export type BoardTop = __Infer<typeof BoardTop>;
 
 export const Bug = __t.object("Bug", {
   id: __t.u64(),
@@ -802,6 +830,12 @@ export const Notice = __t.object("Notice", {
 });
 export type Notice = __Infer<typeof Notice>;
 
+export const OnlineNow = __t.object("OnlineNow", {
+  id: __t.u8(),
+  count: __t.u32(),
+});
+export type OnlineNow = __Infer<typeof OnlineNow>;
+
 export const Owned = __t.object("Owned", {
   id: __t.u64(),
   identity: __t.identity(),
@@ -903,6 +937,21 @@ export const QueueTimer = __t.object("QueueTimer", {
   attempt: __t.u32(),
 });
 export type QueueTimer = __Infer<typeof QueueTimer>;
+
+export const QuitRate = __t.object("QuitRate", {
+  identity: __t.identity(),
+  quits: __t.u32(),
+  recent: __t.u32(),
+  lastQuit: __t.u64(),
+  flagged: __t.bool(),
+});
+export type QuitRate = __Infer<typeof QuitRate>;
+
+export const RankTimer = __t.object("RankTimer", {
+  scheduledId: __t.u64(),
+  scheduledAt: __t.scheduleAt(),
+});
+export type RankTimer = __Infer<typeof RankTimer>;
 
 export const RecentView = __t.object("RecentView", {
   name: __t.string(),

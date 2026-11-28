@@ -43,7 +43,7 @@ function toast(m: string, bad = false) {
 }
 async function call(name: string, args: any, done?: string) {
   $('actErr').textContent = '';
-  try { await (conn.reducers as any)[name](args); if (done) toast(done); return true; }
+  try { await (conn.reducers as any)[name](args); if (done) toast(done); if (name !== 'adminRefresh' && name !== 'adminFind') refresh(); return true; }
   catch (e: any) { const m = String((e && e.message) || e).replace(/^.*?Error:\s*/, ''); toast(m, true); if (section === 'players') $('actErr').textContent = m; return false; }
 }
 const rows = (t: any) => Array.from(t.iter()) as any[];
@@ -114,6 +114,17 @@ document.addEventListener('click', (e: Event) => {
   draw();
 });
 
+// ---------- refresh: the server works out the big lists when asked (at most every 5 seconds) ----------
+let refreshT: any = 0, lastRefresh = 0;
+function refresh(now = false) {
+  clearTimeout(refreshT);
+  const go = () => { if (!me || !me.isMod) return; lastRefresh = Date.now(); Promise.resolve((conn.reducers as any).adminRefresh({})).catch(() => {}); };
+  const wait = now ? 0 : Math.max(800, 5200 - (Date.now() - lastRefresh)); // right after an action, or as soon as allowed
+  refreshT = setTimeout(go, wait);
+}
+setInterval(() => { if (!document.hidden) refresh(true); }, 30000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(true); });
+
 // ---------- connect ----------
 async function start() {
   useGameArt();
@@ -130,7 +141,7 @@ async function start() {
   const T = [tables.myPlayer, tables.serverInfo, tables.adminBugs, tables.adminDays, tables.adminHours, tables.adminRetention,
     tables.adminSummary, tables.adminPlayers, tables.adminProfile, tables.adminSales, tables.adminDeals, tables.adminLive, tables.adminLogView, tables.adminStaff,
     tables.adminCases, tables.adminNotes, tables.adminNewPlayers, tables.adminTiers, tables.dailyStats];
-  conn = b.onConnect(c => { c.subscriptionBuilder().onApplied(draw).subscribe(T); })
+  conn = b.onConnect(c => { c.subscriptionBuilder().onApplied(() => { draw(); refresh(true); }).subscribe(T); })
     .onConnectError(() => { $('gateMsg').textContent = "Can't reach the game server."; }).build();
   for (const t of [conn.db.myPlayer, conn.db.serverInfo, conn.db.adminBugs, conn.db.adminDays, conn.db.adminHours, conn.db.adminRetention,
     conn.db.adminSummary, conn.db.adminPlayers, conn.db.adminProfile, conn.db.adminSales, conn.db.adminDeals, conn.db.adminLive, conn.db.adminLogView, conn.db.adminStaff,
@@ -450,7 +461,14 @@ function renderPlayers() {
   ], list.slice(0, 300), { rowAttr: p => `class="click${p.name === focusName ? ' sel' : ''}" data-open="${esc(p.name)}"` });
   renderProfile();
 }
-$('pSearch').addEventListener('input', () => renderPlayers());
+// the list holds the most recently seen players; typing also searches everyone on the server
+let findT: any = 0;
+$('pSearch').addEventListener('input', () => {
+  renderPlayers();
+  clearTimeout(findT);
+  const q = $('pSearch').value.trim();
+  findT = setTimeout(() => Promise.resolve((conn.reducers as any).adminFind({ q: q.length >= 2 ? q : '' })).catch(() => {}), 350);
+});
 $('pFilters').addEventListener('click', (e: Event) => {
   const b = (e.target as HTMLElement).closest('[data-f]') as HTMLElement | null;
   if (!b) return;
