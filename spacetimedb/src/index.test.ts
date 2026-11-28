@@ -1367,3 +1367,149 @@ describe('admin dashboard tools', () => {
     });
   });
 });
+
+describe('admin v3: cases, notes, warnings and progress tools', () => {
+  const asAdmin = (c: any, fn: () => void) => {
+    const saved = config.admins;
+    config.admins = [c.me().identity.toHexString().replace(/^0x/, '').toLowerCase()];
+    try { fn(); } finally { config.admins = saved; }
+  };
+  const view = (test: any, c: any, v: any) => (v as any)(test.viewContext(c.auth)) as any[];
+
+  it('keeps reports after closing them, with the outcome, and counts only open ones as flags', () => {
+    const { test, client } = setup();
+    const a = client('a'), b = client('b'), x = client('x');
+    b.call(mod.claimName, { name: 'bert' });
+    a.call(mod.createRoom); b.call(mod.joinRoom, { code: a.me().roomCode });
+    a.call(mod.reportPlayer, { reason: 'Offensive name' });
+    asAdmin(x, () => {
+      expect(view(test, x, mod.adminCases).filter(c => c.target === 'bert' && c.status === 'open').length).toBe(1);
+      x.call(mod.adminCloseCase, { name: 'bert', outcome: 'Warned', note: 'first time' });
+      const cases = view(test, x, mod.adminCases).filter(c => c.target === 'bert');
+      expect(cases).toHaveLength(1);
+      expect(cases[0]).toMatchObject({ status: 'closed', outcome: 'Warned', note: 'first time', reason: 'Offensive name' });
+      expect(view(test, x, mod.adminReports)).toEqual([]); // the open list is empty again
+      expect(view(test, x, mod.adminPlayers).find(p => p.name === 'bert').reports).toBe(0);
+      expect(() => x.call(mod.adminCloseCase, { name: 'bert', outcome: 'x', note: '' })).toThrow('Nothing open');
+      // the old "Done" button also keeps the report now
+      a.call(mod.leaveGame); b.call(mod.leaveGame);
+    });
+  });
+
+  it('flags players who quit a lot, and keeps the closed auto-flag in their history', () => {
+    const { test, client } = setup();
+    const q = client('q'), x = client('x');
+    q.call(mod.claimName, { name: 'quitter' }); q.call(mod.finishTutorial);
+    for (let i = 0; i < 5; i++) { q.call(mod.startPractice); q.call(mod.forfeit); q.call(mod.leaveGame); }
+    asAdmin(x, () => {
+      const open = view(test, x, mod.adminCases).filter(c => c.target === 'quitter' && c.status === 'open');
+      expect(open).toHaveLength(1);
+      expect(open[0].reason).toMatch(/Quit 5 of last 5/);
+      x.call(mod.adminCloseCase, { name: 'quitter', outcome: 'No action', note: 'bad connection' });
+      const all = view(test, x, mod.adminCases).filter(c => c.target === 'quitter');
+      expect(all).toHaveLength(1);
+      expect(all[0]).toMatchObject({ kind: 'auto', status: 'closed', note: 'bad connection' });
+    });
+  });
+
+  it('lets staff write notes and send a warning the player sees once', () => {
+    const { test, client } = setup();
+    const b = client('b'), x = client('x');
+    b.call(mod.claimName, { name: 'bert' });
+    asAdmin(x, () => {
+      x.call(mod.adminOpenPlayer, { name: 'bert' });
+      x.call(mod.adminAddNote, { name: 'bert', text: 'second name problem' });
+      expect(view(test, x, mod.adminNotes).map(n => n.text)).toEqual(['second name problem']);
+      x.call(mod.adminWarn, { name: 'bert', text: 'Please pick a friendlier name.' });
+    });
+    expect(view(test, b, mod.myWarning)[0].text).toBe('Please pick a friendlier name.');
+    b.call(mod.ackWarning);
+    expect(view(test, b, mod.myWarning)).toEqual([]);
+    expect(() => b.call(mod.adminWarn, { name: 'bert', text: 'hello' })).toThrow('Moderators and admins only');
+  });
+
+  it('sets rating, XP, level, awards and streaks, with a reason, and gives rank awards', () => {
+    const { test, client } = setup();
+    const b = client('b'), x = client('x');
+    b.call(mod.claimName, { name: 'bert' });
+    asAdmin(x, () => {
+      expect(() => x.call(mod.adminSetRating, { name: 'bert', rating: 1250, reason: ' ' })).toThrow('Add a reason');
+      x.call(mod.adminSetRating, { name: 'bert', rating: 1250, reason: 'testing rank-up' });
+      expect(b.me().rating).toBe(1250);
+      const awards = () => Array.from(test.db.achievement.iter()).filter((a: any) => a.identity.isEqual(b.me().identity)).map((a: any) => a.key);
+      expect(awards()).toEqual(expect.arrayContaining(['silver', 'gold']));
+      expect(awards()).not.toContain('diamond');
+      const coins0 = view(test, x, mod.adminPlayers).find(p => p.name === 'bert').coins;
+      x.call(mod.adminSetLevel, { name: 'bert', level: 5, withRewards: true, reason: 'lost progress' });
+      x.call(mod.adminOpenPlayer, { name: 'bert' });
+      const prof = view(test, x, mod.adminProfile)[0];
+      expect(prof.level).toBe(5);
+      expect(view(test, x, mod.adminPlayers).find(p => p.name === 'bert').coins).toBe(coins0 + 100 * 3 + 300); // levels 2, 3, 4 and 5
+      x.call(mod.adminGiveXp, { name: 'bert', xp: -10000, withRewards: false, reason: 'test' });
+      expect(view(test, x, mod.adminProfile)[0].level).toBe(1);
+      x.call(mod.adminSetAward, { name: 'bert', key: 'perfect', give: true, reason: 'restore' });
+      expect(awards()).toContain('perfect');
+      x.call(mod.adminSetAward, { name: 'bert', key: 'perfect', give: false, reason: 'test' });
+      expect(awards()).not.toContain('perfect');
+      x.call(mod.adminSetStreaks, { name: 'bert', dailyStreak: 6, weekPoints: 9, reason: 'restore' });
+      expect(view(test, x, mod.adminProfile)[0]).toMatchObject({ dailyStreak: 6, weekPoints: 9 });
+      expect(view(test, x, mod.adminLogView).map(l => l.action)).toEqual(expect.arrayContaining(['set rating', 'set level', 'take XP', 'give award', 'take award', 'set streaks']));
+    });
+  });
+
+  it('only lets admins use the progress tools, not moderators', () => {
+    const { client } = setup();
+    const a = client('a'), m = client('m'), b = client('b');
+    m.call(mod.claimName, { name: 'modder' }); b.call(mod.claimName, { name: 'bert' });
+    asAdmin(a, () => a.call(mod.adminSetRole, { name: 'modder', role: 'mod' }));
+    expect(() => m.call(mod.adminSetRating, { name: 'bert', rating: 2000, reason: 'x' })).toThrow('Admins only');
+    expect(() => m.call(mod.adminCopyProgress, { from: 'modder', to: 'bert', reason: 'x' })).toThrow('Admins only');
+    expect(() => b.call(mod.adminGiveXp, { name: 'bert', xp: 5000, withRewards: true, reason: 'x' })).toThrow('Admins only');
+  });
+
+  it('equips owned items for a player, refuses ones they lack, and resets the look', () => {
+    const { test, client } = setup();
+    const b = client('b'), x = client('x');
+    b.call(mod.claimName, { name: 'bert' });
+    asAdmin(x, () => {
+      x.call(mod.adminOpenPlayer, { name: 'bert' });
+      expect(() => x.call(mod.adminEquip, { name: 'bert', kind: 'title', key: 'diamond', reason: 'x' })).toThrow("don't own");
+      x.call(mod.adminGrant, { name: 'bert', coins: 0, item: 'title:diamond' });
+      x.call(mod.adminEquip, { name: 'bert', kind: 'title', key: 'diamond', reason: 'gift' });
+      expect(view(test, x, mod.adminProfile)[0].title).toBe('diamond');
+      x.call(mod.adminEquip, { name: 'bert', kind: 'title', key: '', reason: 'offensive title' });
+      expect(view(test, x, mod.adminProfile)[0].title).toBe('');
+      x.call(mod.adminResetLook, { name: 'bert', reason: 'test' });
+      expect(view(test, x, mod.adminProfile)[0]).toMatchObject({ avatar: 'rocky', skin: 'classic' });
+    });
+  });
+
+  it('copies progress from an old profile onto a new one, keeping the old one', () => {
+    const { test, client } = setup();
+    const old = client('old'), now = client('now'), x = client('x');
+    old.call(mod.claimName, { name: 'oldme' }); now.call(mod.claimName, { name: 'newme' });
+    asAdmin(x, () => {
+      x.call(mod.adminSetRating, { name: 'oldme', rating: 1210, reason: 'setup' });
+      x.call(mod.adminSetLevel, { name: 'oldme', level: 6, withRewards: false, reason: 'setup' });
+      x.call(mod.adminGrant, { name: 'oldme', coins: 500, item: 'skin:neon' });
+      x.call(mod.adminCopyProgress, { from: 'oldme', to: 'newme', reason: 'lost guest progress' });
+      x.call(mod.adminOpenPlayer, { name: 'newme' });
+      const p = view(test, x, mod.adminProfile)[0];
+      expect(p).toMatchObject({ rating: 1210, level: 6 });
+      expect(p.items.split(',')).toContain('skin:neon');
+      expect(view(test, x, mod.adminPlayers).find(q => q.name === 'oldme')).toBeTruthy();
+      expect(() => x.call(mod.adminCopyProgress, { from: 'newme', to: 'newme', reason: 'x' })).toThrow('two different');
+    });
+  });
+
+  it('lists new players with what they did, and the rank spread', () => {
+    const { test, client } = setup();
+    const b = client('b'), x = client('x');
+    b.call(mod.claimName, { name: 'bert' }); b.call(mod.finishTutorial);
+    asAdmin(x, () => {
+      const row = view(test, x, mod.adminNewPlayers).find(p => p.name === 'bert');
+      expect(row).toMatchObject({ tutorialDone: true, isGuest: false, matches: 0 });
+      expect(view(test, x, mod.adminTiers)[0]).toMatchObject({ bronze: 0, silver: 0, gold: 0, diamond: 0 });
+    });
+  });
+});

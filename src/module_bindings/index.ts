@@ -35,24 +35,37 @@ import {
 
 // Import all reducer arg schemas
 import AcceptFriendReducer from "./accept_friend_reducer";
+import AckWarningReducer from "./ack_warning_reducer";
 import AddFriendReducer from "./add_friend_reducer";
 import AddOpponentReducer from "./add_opponent_reducer";
+import AdminAddNoteReducer from "./admin_add_note_reducer";
 import AdminBanReducer from "./admin_ban_reducer";
+import AdminCloseCaseReducer from "./admin_close_case_reducer";
+import AdminCopyProgressReducer from "./admin_copy_progress_reducer";
 import AdminDeleteAccountReducer from "./admin_delete_account_reducer";
+import AdminDeleteNoteReducer from "./admin_delete_note_reducer";
 import AdminDismissReducer from "./admin_dismiss_reducer";
+import AdminEquipReducer from "./admin_equip_reducer";
 import AdminEventReducer from "./admin_event_reducer";
 import AdminGiftAllReducer from "./admin_gift_all_reducer";
+import AdminGiveXpReducer from "./admin_give_xp_reducer";
 import AdminGrantReducer from "./admin_grant_reducer";
 import AdminMuteReducer from "./admin_mute_reducer";
 import AdminNoticeReducer from "./admin_notice_reducer";
 import AdminOpenPlayerReducer from "./admin_open_player_reducer";
 import AdminRenameReducer from "./admin_rename_reducer";
+import AdminResetLookReducer from "./admin_reset_look_reducer";
 import AdminResetRatingReducer from "./admin_reset_rating_reducer";
+import AdminSetAwardReducer from "./admin_set_award_reducer";
 import AdminSetDealReducer from "./admin_set_deal_reducer";
+import AdminSetLevelReducer from "./admin_set_level_reducer";
+import AdminSetRatingReducer from "./admin_set_rating_reducer";
 import AdminSetRoleReducer from "./admin_set_role_reducer";
+import AdminSetStreaksReducer from "./admin_set_streaks_reducer";
 import AdminSuspendReducer from "./admin_suspend_reducer";
 import AdminTakeCoinsReducer from "./admin_take_coins_reducer";
 import AdminTakeItemReducer from "./admin_take_item_reducer";
+import AdminWarnReducer from "./admin_warn_reducer";
 import AdminWatchReducer from "./admin_watch_reducer";
 import BuyItemReducer from "./buy_item_reducer";
 import ClaimNameReducer from "./claim_name_reducer";
@@ -91,11 +104,14 @@ import WatchFriendReducer from "./watch_friend_reducer";
 
 // Import all table schema definitions
 import AdminBugsRow from "./admin_bugs_table";
+import AdminCasesRow from "./admin_cases_table";
 import AdminDaysRow from "./admin_days_table";
 import AdminDealsRow from "./admin_deals_table";
 import AdminHoursRow from "./admin_hours_table";
 import AdminLiveRow from "./admin_live_table";
 import AdminLogViewRow from "./admin_log_view_table";
+import AdminNewPlayersRow from "./admin_new_players_table";
+import AdminNotesRow from "./admin_notes_table";
 import AdminPlayersRow from "./admin_players_table";
 import AdminProfileRow from "./admin_profile_table";
 import AdminReportsRow from "./admin_reports_table";
@@ -103,6 +119,7 @@ import AdminRetentionRow from "./admin_retention_table";
 import AdminSalesRow from "./admin_sales_table";
 import AdminStaffRow from "./admin_staff_table";
 import AdminSummaryRow from "./admin_summary_table";
+import AdminTiersRow from "./admin_tiers_table";
 import DailyStatsRow from "./daily_stats_table";
 import FriendsBoardRow from "./friends_board_table";
 import LeaderboardRow from "./leaderboard_table";
@@ -120,6 +137,7 @@ import MyRankRow from "./my_rank_table";
 import MyRecentRow from "./my_recent_table";
 import MyStatsRow from "./my_stats_table";
 import MyTransferRow from "./my_transfer_table";
+import MyWarningRow from "./my_warning_table";
 import PlayerProfileRow from "./player_profile_table";
 import SeasonInfoRow from "./season_info_table";
 import ServerInfoRow from "./server_info_table";
@@ -138,6 +156,13 @@ const tablesSchema = __schema({
     constraints: [
     ],
   }, AdminBugsRow),
+  adminCases: __table({
+    name: 'admin_cases',
+    indexes: [
+    ],
+    constraints: [
+    ],
+  }, AdminCasesRow),
   adminDays: __table({
     name: 'admin_days',
     indexes: [
@@ -173,6 +198,20 @@ const tablesSchema = __schema({
     constraints: [
     ],
   }, AdminLogViewRow),
+  adminNewPlayers: __table({
+    name: 'admin_new_players',
+    indexes: [
+    ],
+    constraints: [
+    ],
+  }, AdminNewPlayersRow),
+  adminNotes: __table({
+    name: 'admin_notes',
+    indexes: [
+    ],
+    constraints: [
+    ],
+  }, AdminNotesRow),
   adminPlayers: __table({
     name: 'admin_players',
     indexes: [
@@ -222,6 +261,13 @@ const tablesSchema = __schema({
     constraints: [
     ],
   }, AdminSummaryRow),
+  adminTiers: __table({
+    name: 'admin_tiers',
+    indexes: [
+    ],
+    constraints: [
+    ],
+  }, AdminTiersRow),
   dailyStats: __table({
     name: 'daily_stats',
     indexes: [
@@ -341,6 +387,13 @@ const tablesSchema = __schema({
     constraints: [
     ],
   }, MyTransferRow),
+  myWarning: __table({
+    name: 'my_warning',
+    indexes: [
+    ],
+    constraints: [
+    ],
+  }, MyWarningRow),
   playerProfile: __table({
     name: 'player_profile',
     indexes: [
@@ -388,24 +441,37 @@ const tablesSchema = __schema({
 /** The schema information for all reducers in this module. This is defined the same way as the reducers would have been defined in the server, except the body of the reducer is omitted in code generation. */
 const reducersSchema = __reducers(
   __reducerSchema("accept_friend", AcceptFriendReducer),
+  __reducerSchema("ack_warning", AckWarningReducer),
   __reducerSchema("add_friend", AddFriendReducer),
   __reducerSchema("add_opponent", AddOpponentReducer),
+  __reducerSchema("admin_add_note", AdminAddNoteReducer),
   __reducerSchema("admin_ban", AdminBanReducer),
+  __reducerSchema("admin_close_case", AdminCloseCaseReducer),
+  __reducerSchema("admin_copy_progress", AdminCopyProgressReducer),
   __reducerSchema("admin_delete_account", AdminDeleteAccountReducer),
+  __reducerSchema("admin_delete_note", AdminDeleteNoteReducer),
   __reducerSchema("admin_dismiss", AdminDismissReducer),
+  __reducerSchema("admin_equip", AdminEquipReducer),
   __reducerSchema("admin_event", AdminEventReducer),
   __reducerSchema("admin_gift_all", AdminGiftAllReducer),
+  __reducerSchema("admin_give_xp", AdminGiveXpReducer),
   __reducerSchema("admin_grant", AdminGrantReducer),
   __reducerSchema("admin_mute", AdminMuteReducer),
   __reducerSchema("admin_notice", AdminNoticeReducer),
   __reducerSchema("admin_open_player", AdminOpenPlayerReducer),
   __reducerSchema("admin_rename", AdminRenameReducer),
+  __reducerSchema("admin_reset_look", AdminResetLookReducer),
   __reducerSchema("admin_reset_rating", AdminResetRatingReducer),
+  __reducerSchema("admin_set_award", AdminSetAwardReducer),
   __reducerSchema("admin_set_deal", AdminSetDealReducer),
+  __reducerSchema("admin_set_level", AdminSetLevelReducer),
+  __reducerSchema("admin_set_rating", AdminSetRatingReducer),
   __reducerSchema("admin_set_role", AdminSetRoleReducer),
+  __reducerSchema("admin_set_streaks", AdminSetStreaksReducer),
   __reducerSchema("admin_suspend", AdminSuspendReducer),
   __reducerSchema("admin_take_coins", AdminTakeCoinsReducer),
   __reducerSchema("admin_take_item", AdminTakeItemReducer),
+  __reducerSchema("admin_warn", AdminWarnReducer),
   __reducerSchema("admin_watch", AdminWatchReducer),
   __reducerSchema("buy_item", BuyItemReducer),
   __reducerSchema("claim_name", ClaimNameReducer),

@@ -75,6 +75,7 @@ const player = table(
     banUntil: t.u64().default(0n),   // temporary suspension: microseconds since 1970 it ends (0 = none)
     banReason: t.string().default(''),
     mutedUntil: t.u64().default(0n), // can't send chat until then (0 = not muted)
+    signIn: t.string().default(''),  // how they last signed in: 'google' | 'email' | '' (guest)
   }
 );
 
@@ -464,7 +465,32 @@ const report = table(
     reason: t.string(),
     at: t.timestamp(),
     chat: t.string().default(''), // what was said in that match, saved when the report was made
+    // reports are never deleted: staff close them with an outcome, so a player's flag history stays
+    status: t.string().default('open'),  // 'open' | 'closed'
+    outcome: t.string().default(''),     // e.g. 'No action', 'Warned', 'Muted 24h', 'Suspended 3 days', 'Renamed'
+    closedBy: t.string().default(''),
+    closedAt: t.u64().default(0n),       // microseconds since 1970
+    note: t.string().default(''),
   }
+);
+
+// Auto-flags (quitting a lot) that staff have looked at and closed, so they stay in the player's history.
+const flagCase = table(
+  { name: 'flag_case' },
+  {
+    id: t.u64().primaryKey().autoInc(), target: t.identity().index('btree'), targetName: t.string(),
+    reason: t.string(), at: t.timestamp(), outcome: t.string(), closedBy: t.string(), note: t.string(),
+  }
+);
+// Staff-only notes about a player.
+const staffNote = table(
+  { name: 'staff_note' },
+  { id: t.u64().primaryKey().autoInc(), target: t.identity().index('btree'), at: t.timestamp(), by: t.string(), text: t.string() }
+);
+// A warning from staff, shown to the player the next time they open the game until they tap OK.
+const warning = table(
+  { name: 'warning' },
+  { identity: t.identity().primaryKey(), text: t.string(), at: t.timestamp(), by: t.string() }
 );
 
 // Someone watching a friend's matches. Follows the friend from match to match.
@@ -477,7 +503,7 @@ const spacetimedb = schema({
   player, game, handCard, roundLog, gameTimer, queueEntry, queueTimer, room, pairStat, ladder, matchResult, rngState, sweepTimer, transfer, chatMsg,
   stats, history, achievement, season, dailyStat, look, friend, invite, report, watcher,
   wallet, owned, weekly, bug, dayCount, notice,
-  hourCount, activity, dealOverride, event, adminLog, staff, adminFocus, profileFocus,
+  hourCount, activity, dealOverride, event, adminLog, staff, adminFocus, profileFocus, flagCase, staffNote, warning,
 });
 export default spacetimedb;
 
@@ -489,6 +515,13 @@ type GameRow = NonNullable<ReturnType<Ctx['db']['game']['id']['find']>>;
 const EPOCH = new Timestamp(0n);
 const addMs = (ts: Timestamp, ms: number) => new Timestamp(ts.microsSinceUnixEpoch + BigInt(Math.round(ms)) * 1000n);
 
+/** How the caller signed in, from the Firebase token: 'google', 'email', or '' for a guest. */
+function signInOf(ctx: Ctx): string {
+  if (!isGoogle(ctx)) return '';
+  const fb = (ctx.senderAuth.jwt!.fullPayload as any)?.firebase;
+  const prov = fb && typeof fb === 'object' ? String(fb.sign_in_provider ?? '') : '';
+  return prov === 'password' ? 'email' : prov === 'google.com' ? 'google' : prov ? prov.replace(/\.com$/, '') : 'google';
+}
 /** True when the caller is signed in with Google through your Firebase project. */
 function isGoogle(ctx: Ctx): boolean {
   const pid = config.firebaseProjectId;
@@ -681,6 +714,8 @@ function dropProgress(ctx: Ctx, who: Identity) {
   for (const f of Array.from(ctx.db.friend.other.filter(who))) ctx.db.friend.id.delete(f.id);
   for (const i of Array.from(ctx.db.invite.from.filter(who))) ctx.db.invite.id.delete(i.id);
   for (const i of Array.from(ctx.db.invite.to.filter(who))) ctx.db.invite.id.delete(i.id);
+  for (const n of Array.from(ctx.db.staffNote.target.filter(who))) ctx.db.staffNote.id.delete(n.id);
+  ctx.db.warning.identity.delete(who);
 }
 type DayRow = NonNullable<ReturnType<Ctx['db']['dayCount']['day']['find']>>;
 type DayNums = Omit<DayRow, 'day' | 'board'>;
@@ -1569,7 +1604,7 @@ export const reportPlayer = spacetimedb.reducer({ reason: t.string() }, (ctx, { 
   const seatO = seatOf(g, o.identity);
   const said = Array.from(ctx.db.chatMsg.gameId.filter(g.id)).sort((a, b) => (a.id < b.id ? -1 : 1))
     .map(m => `${m.seat === seatO ? o.name : p.name}: ${m.kind === 'emoji' ? '[' + m.body + ']' : m.body}`).join('\n');
-  ctx.db.report.insert({ id: 0n, reporter: p.identity, reported: o.identity, reportedName: o.name, gameId: g.id, reason, at: ctx.timestamp, chat: said.slice(0, 2000) });
+  ctx.db.report.insert({ id: 0n, reporter: p.identity, reported: o.identity, reportedName: o.name, gameId: g.id, reason, at: ctx.timestamp, chat: said.slice(0, 2000), status: 'open', outcome: '', closedBy: '', closedAt: 0n, note: '' });
 });
 
 /** Watches a friend's matches. Only what both players can already see is shown; never anyone's hand. */
@@ -1778,7 +1813,7 @@ export const adminWatch = spacetimedb.reducer({ name: t.string() }, (ctx, { name
 /** Removes a report or bug report once it has been dealt with. */
 export const adminDismiss = spacetimedb.reducer({ kind: t.string(), id: t.u64() }, (ctx, { kind, id }) => {
   mod(ctx);
-  if (kind === 'report') { const r = ctx.db.report.id.find(id); ctx.db.report.id.delete(id); if (r) logAdmin(ctx, 'close report', r.reportedName, r.reason); }
+  if (kind === 'report') { const r = ctx.db.report.id.find(id); if (r) { closeReport(ctx, r, 'No action', ''); logAdmin(ctx, 'close report', r.reportedName, r.reason); } }
   else if (kind === 'bug') { ctx.db.bug.id.delete(id); logAdmin(ctx, 'close bug report', '', String(id)); }
 });
 
@@ -1872,14 +1907,14 @@ export const onConnect = spacetimedb.clientConnected(ctx => {
       identity: ctx.sender, name, nameKey: name.toLowerCase(), isGuest: true,
       rating: 1000, wins: 0, losses: 0, draws: 0, tutorialDone: false, practiceDone: false,
       conns: 1, gameId: 0n, waiting: '', roomCode: '', createdAt: ctx.timestamp, lastSeen: ctx.timestamp, banned: false,
-      banUntil: 0n, banReason: '', mutedUntil: 0n,
+      banUntil: 0n, banReason: '', mutedUntil: 0n, signIn: signInOf(ctx),
     });
     bumpDay(ctx, 0, 1);
     markActive(ctx, ctx.sender);
     bumpHour(ctx, 0);
     return;
   }
-  ctx.db.player.identity.update({ ...p, conns: p.conns + 1, lastSeen: ctx.timestamp });
+  ctx.db.player.identity.update({ ...p, conns: p.conns + 1, lastSeen: ctx.timestamp, signIn: signInOf(ctx) || p.signIn });
   markActive(ctx, ctx.sender);
   backfillRankAwards(ctx, p);
   bumpHour(ctx, 0);
@@ -2497,7 +2532,7 @@ export const watchLog = spacetimedb.view({ name: 'watch_log', public: true }, t.
 // ---------- admin views: empty for everyone but the team (admins and moderators) ----------
 const reportsAgainst = (ctx: any) => {
   const m = new Map<string, number>();
-  for (const r of ctx.db.report.iter()) m.set(r.reported.toHexString(), (m.get(r.reported.toHexString()) ?? 0) + 1);
+  for (const r of ctx.db.report.iter()) if (r.status !== 'closed') m.set(r.reported.toHexString(), (m.get(r.reported.toHexString()) ?? 0) + 1);
   return m;
 };
 /** How many of a player's recent matches they quit or dropped out of. */
@@ -2516,7 +2551,7 @@ export const adminReports = spacetimedb.view({ name: 'admin_reports', public: tr
   const count = reportsAgainst(ctx);
   const now = ctx.db.season.id.find(0);
   void now;
-  return Array.from(ctx.db.report.iter(), r => {
+  return Array.from(ctx.db.report.iter()).filter(r => r.status !== 'closed').map(r => {
     const reported = ctx.db.player.identity.find(r.reported);
     return {
       id: r.id, at: r.at, reporter: ctx.db.player.identity.find(r.reporter)?.name ?? '(deleted)',
@@ -2595,7 +2630,7 @@ export const adminSummary = spacetimedb.view({ name: 'admin_summary', public: tr
 const adminPlayerRow = t.row('AdminPlayerRow', {
   name: t.string(), isGuest: t.bool(), level: t.u32(), rating: t.i32(), coins: t.u32(), wins: t.u32(), losses: t.u32(), draws: t.u32(),
   online: t.bool(), lastSeen: t.timestamp(), createdAt: t.timestamp(), banned: t.bool(), banUntil: t.u64(), mutedUntil: t.u64(),
-  reports: t.u32(), quits: t.u32(), recent: t.u32(), role: t.string(),
+  reports: t.u32(), quits: t.u32(), recent: t.u32(), role: t.string(), signIn: t.string(),
 });
 /** Every player, most recently seen first (up to 2,000), with flags worked out from reports and quitting. */
 export const adminPlayers = spacetimedb.view({ name: 'admin_players', public: true }, t.array(adminPlayerRow), ctx => {
@@ -2612,6 +2647,7 @@ export const adminPlayers = spacetimedb.view({ name: 'admin_players', public: tr
         online: p.conns > 0, lastSeen: p.lastSeen, createdAt: p.createdAt, banned: p.banned, banUntil: p.banUntil, mutedUntil: p.mutedUntil,
         reports: count.get(p.identity.toHexString()) ?? 0, quits: q.quits, recent: q.recent,
         role: config.admins.includes(hexOf(p.identity)) ? 'admin' : ctx.db.staff.identity.find(p.identity)?.role ?? '',
+        signIn: p.signIn,
       };
     });
 });
@@ -2628,6 +2664,9 @@ const adminProfileRow = t.row('AdminProfileRow', {
   history: t.string(),     // JSON: their last 20 matches
   reportsJson: t.string(), // JSON: reports made against them
   weekPoints: t.u32(),
+  signIn: t.string(), items: t.string(),   // every item id they own, comma-separated
+  avatar: t.string(), frame: t.string(), skin: t.string(), back: t.string(), color: t.string(), fx: t.string(), title: t.string(),
+  xpInto: t.u32(), xpNeed: t.u32(), dailyBest: t.u32(),
 });
 /** The player the admin has open on the Players page. */
 export const adminProfile = spacetimedb.view({ name: 'admin_profile', public: true }, t.array(adminProfileRow), ctx => {
@@ -2643,6 +2682,7 @@ export const adminProfile = spacetimedb.view({ name: 'admin_profile', public: tr
   }));
   const reps = Array.from(ctx.db.report.iter()).filter(r => r.reported.isEqual(p.identity)).map(r => ({
     at: Number(r.at.microsSinceUnixEpoch / 1000n), by: ctx.db.player.identity.find(r.reporter)?.name ?? '(deleted)', reason: r.reason, chat: r.chat,
+    status: r.status, outcome: r.outcome,
   }));
   let friends = 0;
   for (const fr of ctx.db.friend.owner.filter(p.identity)) if (fr.state === 'friends') friends++;
@@ -2659,6 +2699,9 @@ export const adminProfile = spacetimedb.view({ name: 'admin_profile', public: tr
     bestStreak: st?.bestStreak ?? 0, dailyStreak: st?.dailyStreak ?? 0,
     history: JSON.stringify(hist), reportsJson: JSON.stringify(reps),
     weekPoints: ctx.db.weekly.identity.find(p.identity)?.points ?? 0,
+    signIn: p.signIn, items: Array.from(ownedItems(ctx as any, p.identity)).join(','),
+    avatar: l.avatar, frame: l.frame, skin: l.skin, back: l.back, color: l.color, fx: l.fx, title: l.title,
+    xpInto: levelOf(st?.xp ?? 0).into, xpNeed: levelOf(st?.xp ?? 0).need, dailyBest: st?.dailyBest ?? 0,
   }];
 });
 
@@ -2719,4 +2762,266 @@ export const adminStaff = spacetimedb.view({ name: 'admin_staff', public: true }
     if (role) out.push({ name: p.name, role, fixed, online: p.conns > 0 });
   }
   return out;
+});
+
+// ---------- admin v3: kept cases, notes, warnings, progress tools ----------
+const staffName = (ctx: Ctx) => ctx.db.player.identity.find(ctx.sender)?.name ?? hexOf(ctx.sender).slice(0, 8);
+type ReportRow = NonNullable<ReturnType<Ctx['db']['report']['id']['find']>>;
+/** Closes a report with an outcome. Reports are kept, so the player's flag history stays. */
+function closeReport(ctx: Ctx, r: ReportRow, outcome: string, note: string) {
+  ctx.db.report.id.update({ ...r, status: 'closed', outcome, closedBy: staffName(ctx), closedAt: nowMicros(ctx), note: note.slice(0, 300) });
+}
+const AUTO_QUITS = 5; // quitting this many of their last 20 matches flags a player
+/** When the player last quit a match (microseconds), or 0. */
+function lastQuitAt(ctx: any, who: Identity): bigint {
+  let at = 0n;
+  for (const h of ctx.db.history.identity.filter(who)) if (h.result === 'loss' && h.reason !== 'points' && h.at.microsSinceUnixEpoch > at) at = h.at.microsSinceUnixEpoch;
+  return at;
+}
+/** An auto-flag is open while they quit a lot and staff haven't closed it since their latest quit. */
+function autoFlagOpen(ctx: any, who: Identity): { open: boolean; quits: number; recent: number; since: bigint } {
+  const q = quitsOf(ctx, who);
+  if (q.quits < AUTO_QUITS) return { open: false, ...q, since: 0n };
+  const last = lastQuitAt(ctx, who);
+  for (const f of ctx.db.flagCase.target.filter(who)) if (f.at.microsSinceUnixEpoch >= last) return { open: false, ...q, since: last };
+  return { open: true, ...q, since: last };
+}
+function needReason(reason: string) {
+  const r = reason.trim();
+  if (!r) throw new SenderError('Add a reason (it is saved in the admin log)');
+  return r.slice(0, 120);
+}
+
+/** Closes everything open about a player (their reports and any auto-flag) with one outcome and a note. */
+export const adminCloseCase = spacetimedb.reducer({ name: t.string(), outcome: t.string(), note: t.string() }, (ctx, { name, outcome, note }) => {
+  mod(ctx);
+  const p = playerNamed(ctx, name);
+  const out = outcome.trim().slice(0, 60) || 'No action';
+  let n = 0;
+  for (const r of Array.from(ctx.db.report.iter())) if (r.reported.isEqual(p.identity) && r.status !== 'closed') { closeReport(ctx, r, out, note.trim()); n++; }
+  const a = autoFlagOpen(ctx, p.identity);
+  if (a.open) {
+    ctx.db.flagCase.insert({ id: 0n, target: p.identity, targetName: p.name, reason: `Quit ${a.quits} of last ${a.recent} matches`, at: ctx.timestamp, outcome: out, closedBy: staffName(ctx), note: note.trim().slice(0, 300) });
+    n++;
+  }
+  if (!n) throw new SenderError('Nothing open for that player');
+  logAdmin(ctx, 'close case', p.name, `${out}${note.trim() ? ` · ${note.trim()}` : ''}`);
+});
+
+/** A message from staff the player sees the next time they open the game (until they tap OK). */
+export const adminWarn = spacetimedb.reducer({ name: t.string(), text: t.string() }, (ctx, { name, text }) => {
+  mod(ctx);
+  const p = playerNamed(ctx, name);
+  const msg = text.trim();
+  if (msg.length < 3) throw new SenderError('Write the warning they will see');
+  const row = { identity: p.identity, text: msg.slice(0, 300), at: ctx.timestamp, by: staffName(ctx) };
+  if (ctx.db.warning.identity.find(p.identity)) ctx.db.warning.identity.update(row); else ctx.db.warning.insert(row);
+  logAdmin(ctx, 'warn', p.name, msg.slice(0, 200));
+});
+/** The player read their warning. */
+export const ackWarning = spacetimedb.reducer(ctx => { ctx.db.warning.identity.delete(ctx.sender); });
+const warningViewRow = t.row('WarningView', { text: t.string(), at: t.timestamp() });
+export const myWarning = spacetimedb.view({ name: 'my_warning', public: true }, t.array(warningViewRow), ctx => {
+  const w = ctx.db.warning.identity.find(ctx.sender);
+  return w ? [{ text: w.text, at: w.at }] : [];
+});
+
+export const adminAddNote = spacetimedb.reducer({ name: t.string(), text: t.string() }, (ctx, { name, text }) => {
+  mod(ctx);
+  const p = playerNamed(ctx, name);
+  const msg = text.trim();
+  if (!msg) throw new SenderError('Write a note first');
+  ctx.db.staffNote.insert({ id: 0n, target: p.identity, at: ctx.timestamp, by: staffName(ctx), text: msg.slice(0, 500) });
+});
+export const adminDeleteNote = spacetimedb.reducer({ id: t.u64() }, (ctx, { id }) => {
+  mod(ctx);
+  const n = ctx.db.staffNote.id.find(id);
+  if (!n) return;
+  if (n.by !== staffName(ctx) && !isAdmin(ctx, ctx.sender)) throw new SenderError('Only the author or an admin can delete a note');
+  ctx.db.staffNote.id.delete(id);
+});
+
+// --- progress (admins only): for testing, and to give back progress a player lost ---
+/** Total XP at the start of a level (level 1 = 0). */
+function xpForLevel(level: number) {
+  let xp = 0;
+  for (let l = 1; l < level; l++) xp += 100 + 25 * (l - 1);
+  return xp;
+}
+type PRow = NonNullable<ReturnType<Ctx['db']['player']['identity']['find']>>;
+function setXp(ctx: Ctx, p: PRow, xp: number, withRewards: boolean, why: string, action: string) {
+  const st = statsOf(ctx, p.identity);
+  const from = levelOf(st.xp).level;
+  const nx = Math.max(0, Math.min(5_000_000, Math.round(xp)));
+  saveStats(ctx, { ...st, xp: nx });
+  const to = levelOf(nx).level;
+  let coins = 0;
+  if (withRewards && to > from) { coins = levelCoins(from, to); addCoins(ctx, p.identity, coins); }
+  logAdmin(ctx, action, p.name, `level ${from} → ${to} (${st.xp} → ${nx} XP)${coins ? ` · +${coins} coins` : ''} · ${why}`);
+}
+export const adminSetRating = spacetimedb.reducer({ name: t.string(), rating: t.i32(), reason: t.string() }, (ctx, { name, rating, reason }) => {
+  admin(ctx);
+  const why = needReason(reason);
+  const p = playerNamed(ctx, name);
+  const r = Math.max(0, Math.min(3000, Math.round(rating)));
+  ctx.db.player.identity.update({ ...p, rating: r });
+  const l = ctx.db.ladder.identity.find(p.identity);
+  if (l) ctx.db.ladder.identity.update({ ...l, rating: r });
+  // reaching a rank this way still gives its award and rank rewards
+  if (r >= SILVER) award(ctx, p.identity, 'silver');
+  if (r >= GOLD) award(ctx, p.identity, 'gold');
+  if (r >= DIAMOND) award(ctx, p.identity, 'diamond');
+  logAdmin(ctx, 'set rating', p.name, `${p.rating} → ${r} · ${why}`);
+});
+export const adminGiveXp = spacetimedb.reducer({ name: t.string(), xp: t.i32(), withRewards: t.bool(), reason: t.string() }, (ctx, { name, xp, withRewards, reason }) => {
+  admin(ctx);
+  const why = needReason(reason);
+  const p = playerNamed(ctx, name);
+  setXp(ctx, p, statsOf(ctx, p.identity).xp + xp, withRewards, why, xp >= 0 ? 'give XP' : 'take XP');
+});
+export const adminSetLevel = spacetimedb.reducer({ name: t.string(), level: t.u32(), withRewards: t.bool(), reason: t.string() }, (ctx, { name, level, withRewards, reason }) => {
+  admin(ctx);
+  const why = needReason(reason);
+  if (level < 1 || level > 50) throw new SenderError('Level 1 to 50');
+  const p = playerNamed(ctx, name);
+  setXp(ctx, p, xpForLevel(level), withRewards, why, 'set level');
+});
+export const adminSetAward = spacetimedb.reducer({ name: t.string(), key: t.string(), give: t.bool(), reason: t.string() }, (ctx, { name, key, give, reason }) => {
+  admin(ctx);
+  const why = needReason(reason);
+  if (!/^[a-z0-9_]{2,24}$/.test(key)) throw new SenderError('Unknown award');
+  const p = playerNamed(ctx, name);
+  if (give) { const coins = award(ctx, p.identity, key); logAdmin(ctx, 'give award', p.name, `${key}${coins ? ` (+${coins} coins)` : ' (already had it)'} · ${why}`); }
+  else {
+    let n = 0;
+    for (const a of Array.from(ctx.db.achievement.identity.filter(p.identity))) if (a.key === key) { ctx.db.achievement.id.delete(a.id); n++; }
+    logAdmin(ctx, 'take award', p.name, `${key}${n ? '' : ' (did not have it)'} · ${why}`);
+  }
+});
+export const adminSetStreaks = spacetimedb.reducer({ name: t.string(), dailyStreak: t.u32(), weekPoints: t.u32(), reason: t.string() }, (ctx, { name, dailyStreak, weekPoints, reason }) => {
+  admin(ctx);
+  const why = needReason(reason);
+  const p = playerNamed(ctx, name);
+  const st = statsOf(ctx, p.identity);
+  saveStats(ctx, { ...st, dailyStreak, dailyBest: Math.max(st.dailyBest, dailyStreak) });
+  const w = ctx.db.weekly.identity.find(p.identity);
+  if (w) ctx.db.weekly.identity.update({ ...w, points: weekPoints });
+  else if (weekPoints > 0) ctx.db.weekly.insert({ identity: p.identity, name: p.name, points: weekPoints, at: ctx.timestamp, board: 0 });
+  logAdmin(ctx, 'set streaks', p.name, `daily streak ${st.dailyStreak} → ${dailyStreak}, week points ${w ? w.points : 0} → ${weekPoints} · ${why}`);
+});
+const DEFAULT_LOOK = { avatar: 'rocky', frame: '', skin: 'classic', back: 'classic', color: 'green', fx: 'confetti', title: '' } as const;
+/** Equips an item for a player (it must be theirs), or puts that slot back to the default with key ''. */
+export const adminEquip = spacetimedb.reducer({ name: t.string(), kind: t.string(), key: t.string(), reason: t.string() }, (ctx, { name, kind, key, reason }) => {
+  admin(ctx);
+  const why = needReason(reason);
+  const p = playerNamed(ctx, name);
+  const slot = SLOT[kind as ItemKind];
+  if (!slot) throw new SenderError('Unknown item kind');
+  let value: string = (DEFAULT_LOOK as any)[slot];
+  if (key) {
+    const item = itemOf(kind as ItemKind, key);
+    if (!item) throw new SenderError('Unknown item');
+    if (!ownedItems(ctx, p.identity).has(item.id)) throw new SenderError("They don't own that yet: give it first");
+    value = key;
+  }
+  saveLook(ctx, { ...lookRowOf(ctx, p.identity), [slot]: value });
+  logAdmin(ctx, 'equip', p.name, `${kind}: ${value || '(none)'} · ${why}`);
+});
+export const adminResetLook = spacetimedb.reducer({ name: t.string(), reason: t.string() }, (ctx, { name, reason }) => {
+  admin(ctx);
+  const why = needReason(reason);
+  const p = playerNamed(ctx, name);
+  saveLook(ctx, { ...lookRowOf(ctx, p.identity), ...DEFAULT_LOOK });
+  logAdmin(ctx, 'reset look', p.name, why);
+});
+/**
+ * Restores lost progress: copies another profile's progress onto this one. Keeps the better XP, rating and streaks,
+ * adds up coins and match counts, and combines items and awards. The other profile is left as it is.
+ */
+export const adminCopyProgress = spacetimedb.reducer({ from: t.string(), to: t.string(), reason: t.string() }, (ctx, { from, to, reason }) => {
+  admin(ctx);
+  const why = needReason(reason);
+  const a = playerNamed(ctx, from), b = playerNamed(ctx, to);
+  if (a.identity.isEqual(b.identity)) throw new SenderError('Pick two different players');
+  const sa = statsOf(ctx, a.identity), sb = statsOf(ctx, b.identity);
+  saveStats(ctx, {
+    ...sb,
+    plays0: sb.plays0 + sa.plays0, plays1: sb.plays1 + sa.plays1, plays2: sb.plays2 + sa.plays2,
+    wins0: sb.wins0 + sa.wins0, wins1: sb.wins1 + sa.wins1, wins2: sb.wins2 + sa.wins2,
+    opens0: sb.opens0 + sa.opens0, opens1: sb.opens1 + sa.opens1, opens2: sb.opens2 + sa.opens2,
+    bestStreak: Math.max(sb.bestStreak, sa.bestStreak), perfects: sb.perfects + sa.perfects,
+    dailyStreak: Math.max(sb.dailyStreak, sa.dailyStreak), dailyBest: Math.max(sb.dailyBest, sa.dailyBest), dailyWins: sb.dailyWins + sa.dailyWins,
+    xp: Math.max(sb.xp, sa.xp),
+  });
+  ctx.db.player.identity.update({ ...b, rating: Math.max(a.rating, b.rating), wins: a.wins + b.wins, losses: a.losses + b.losses, draws: a.draws + b.draws });
+  const wa = walletOf(ctx, a.identity), wb = walletOf(ctx, b.identity);
+  saveWallet(ctx, { ...wb, coins: wb.coins + wa.coins, earned: wb.earned + wa.earned, spent: wb.spent + wa.spent });
+  const haveItems = new Set(Array.from(ctx.db.owned.identity.filter(b.identity), o => o.item));
+  for (const o of ctx.db.owned.identity.filter(a.identity)) if (!haveItems.has(o.item)) ctx.db.owned.insert({ id: 0n, identity: b.identity, item: o.item, at: ctx.timestamp });
+  const haveAch = new Set(Array.from(ctx.db.achievement.identity.filter(b.identity), x => x.key));
+  for (const x of ctx.db.achievement.identity.filter(a.identity)) if (!haveAch.has(x.key)) ctx.db.achievement.insert({ id: 0n, identity: b.identity, key: x.key, at: x.at });
+  logAdmin(ctx, 'copy progress', b.name, `from ${a.name}: +${wa.coins} coins, XP ${sb.xp} → ${Math.max(sb.xp, sa.xp)}, rating ${b.rating} → ${Math.max(a.rating, b.rating)} · ${why}`);
+});
+
+// --- views for the new admin pages ---
+const adminCaseRow = t.row('AdminCaseRow', {
+  id: t.string(), kind: t.string(), target: t.string(), reason: t.string(), by: t.string(), at: t.u64(),
+  status: t.string(), outcome: t.string(), closedBy: t.string(), closedAt: t.u64(), note: t.string(), chat: t.string(),
+});
+/** Every report and auto-flag, open and closed: the full flag history. */
+export const adminCases = spacetimedb.view({ name: 'admin_cases', public: true }, t.array(adminCaseRow), ctx => {
+  if (!isMod(ctx, ctx.sender)) return [];
+  const nameOfId = (who: Identity, fallback: string) => ctx.db.player.identity.find(who)?.name ?? fallback;
+  const out: any[] = [];
+  for (const r of ctx.db.report.iter()) out.push({
+    id: `r${r.id}`, kind: 'report', target: nameOfId(r.reported, r.reportedName), reason: r.reason, by: nameOfId(r.reporter, '(deleted)'),
+    at: r.at.microsSinceUnixEpoch, status: r.status === 'closed' ? 'closed' : 'open', outcome: r.outcome, closedBy: r.closedBy, closedAt: r.closedAt, note: r.note, chat: r.chat,
+  });
+  for (const f of ctx.db.flagCase.iter()) out.push({
+    id: `a${f.id}`, kind: 'auto', target: nameOfId(f.target, f.targetName), reason: f.reason, by: 'auto', at: f.at.microsSinceUnixEpoch,
+    status: 'closed', outcome: f.outcome, closedBy: f.closedBy, closedAt: f.at.microsSinceUnixEpoch, note: f.note, chat: '',
+  });
+  for (const p of ctx.db.player.iter()) {
+    const a = autoFlagOpen(ctx, p.identity);
+    if (a.open) out.push({ id: `q${p.name}`, kind: 'auto', target: p.name, reason: `Quit ${a.quits} of last ${a.recent} matches`, by: 'auto', at: a.since, status: 'open', outcome: '', closedBy: '', closedAt: 0n, note: '', chat: '' });
+  }
+  return out;
+});
+const adminNoteRow = t.row('AdminNoteRow', { id: t.u64(), at: t.timestamp(), by: t.string(), text: t.string() });
+/** Staff notes about the player open on the admin page. */
+export const adminNotes = spacetimedb.view({ name: 'admin_notes', public: true }, t.array(adminNoteRow), ctx => {
+  if (!isMod(ctx, ctx.sender)) return [];
+  const f = ctx.db.adminFocus.identity.find(ctx.sender);
+  if (!f) return [];
+  return Array.from(ctx.db.staffNote.target.filter(f.target), n => ({ id: n.id, at: n.at, by: n.by, text: n.text }));
+});
+const adminNewRow = t.row('AdminNewRow', {
+  name: t.string(), createdAt: t.timestamp(), lastSeen: t.timestamp(), isGuest: t.bool(), signIn: t.string(),
+  tutorialDone: t.bool(), practiceDone: t.bool(), matches: t.u32(), onlineMatches: t.u32(), online: t.bool(),
+});
+/** Everyone who joined in the last 60 days, with what they did. */
+export const adminNewPlayers = spacetimedb.view({ name: 'admin_new_players', public: true }, t.array(adminNewRow), ctx => {
+  if (!isMod(ctx, ctx.sender)) return [];
+  const s = ctx.db.season.id.find(0);
+  const from = (s ? s.day : 0) - 60;
+  const out: any[] = [];
+  for (const p of ctx.db.player.iter()) {
+    if (dayOf(p.createdAt) < from) continue;
+    let online = 0;
+    for (const h of ctx.db.history.identity.filter(p.identity)) if (h.mode === 'ranked' || h.mode === 'casual' || h.mode === 'room') online++;
+    out.push({ name: p.name, createdAt: p.createdAt, lastSeen: p.lastSeen, isGuest: p.isGuest, signIn: p.signIn, tutorialDone: p.tutorialDone,
+      practiceDone: p.practiceDone, matches: p.wins + p.losses + p.draws, onlineMatches: online, online: p.conns > 0 });
+  }
+  return out;
+});
+const adminTierRow = t.row('AdminTierRow', { bronze: t.u32(), silver: t.u32(), gold: t.u32(), diamond: t.u32(), leader: t.string(), leaderRating: t.i32() });
+/** How this month's ranked players spread over the ranks. */
+export const adminTiers = spacetimedb.view({ name: 'admin_tiers', public: true }, t.array(adminTierRow), ctx => {
+  if (!isMod(ctx, ctx.sender)) return [];
+  let bronze = 0, silver = 0, gold = 0, diamond = 0, leader = '', leaderRating = 0;
+  for (const l of ctx.db.ladder.iter()) {
+    if (l.rating >= DIAMOND) diamond++; else if (l.rating >= GOLD) gold++; else if (l.rating >= SILVER) silver++; else bronze++;
+    if (l.rating > leaderRating || !leader) { leader = l.name; leaderRating = l.rating; }
+  }
+  return [{ bronze, silver, gold, diamond, leader, leaderRating }];
 });

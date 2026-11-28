@@ -44,6 +44,25 @@ export type AdminBug = __Infer<typeof AdminBug>;
 export const AdminBugs = __t.object("AdminBugs", {});
 export type AdminBugs = __Infer<typeof AdminBugs>;
 
+export const AdminCaseRow = __t.object("AdminCaseRow", {
+  id: __t.string(),
+  kind: __t.string(),
+  target: __t.string(),
+  reason: __t.string(),
+  by: __t.string(),
+  at: __t.u64(),
+  status: __t.string(),
+  outcome: __t.string(),
+  closedBy: __t.string(),
+  closedAt: __t.u64(),
+  note: __t.string(),
+  chat: __t.string(),
+});
+export type AdminCaseRow = __Infer<typeof AdminCaseRow>;
+
+export const AdminCases = __t.object("AdminCases", {});
+export type AdminCases = __Infer<typeof AdminCases>;
+
 export const AdminDay = __t.object("AdminDay", {
   day: __t.u32(),
   matches: __t.u32(),
@@ -132,6 +151,34 @@ export type AdminLogRow = __Infer<typeof AdminLogRow>;
 export const AdminLogView = __t.object("AdminLogView", {});
 export type AdminLogView = __Infer<typeof AdminLogView>;
 
+export const AdminNewPlayers = __t.object("AdminNewPlayers", {});
+export type AdminNewPlayers = __Infer<typeof AdminNewPlayers>;
+
+export const AdminNewRow = __t.object("AdminNewRow", {
+  name: __t.string(),
+  createdAt: __t.timestamp(),
+  lastSeen: __t.timestamp(),
+  isGuest: __t.bool(),
+  signIn: __t.string(),
+  tutorialDone: __t.bool(),
+  practiceDone: __t.bool(),
+  matches: __t.u32(),
+  onlineMatches: __t.u32(),
+  online: __t.bool(),
+});
+export type AdminNewRow = __Infer<typeof AdminNewRow>;
+
+export const AdminNoteRow = __t.object("AdminNoteRow", {
+  id: __t.u64(),
+  at: __t.timestamp(),
+  by: __t.string(),
+  text: __t.string(),
+});
+export type AdminNoteRow = __Infer<typeof AdminNoteRow>;
+
+export const AdminNotes = __t.object("AdminNotes", {});
+export type AdminNotes = __Infer<typeof AdminNotes>;
+
 export const AdminPlayerRow = __t.object("AdminPlayerRow", {
   name: __t.string(),
   isGuest: __t.bool(),
@@ -151,6 +198,7 @@ export const AdminPlayerRow = __t.object("AdminPlayerRow", {
   quits: __t.u32(),
   recent: __t.u32(),
   role: __t.string(),
+  signIn: __t.string(),
 });
 export type AdminPlayerRow = __Infer<typeof AdminPlayerRow>;
 
@@ -192,6 +240,18 @@ export const AdminProfileRow = __t.object("AdminProfileRow", {
   history: __t.string(),
   reportsJson: __t.string(),
   weekPoints: __t.u32(),
+  signIn: __t.string(),
+  items: __t.string(),
+  avatar: __t.string(),
+  frame: __t.string(),
+  skin: __t.string(),
+  back: __t.string(),
+  color: __t.string(),
+  fx: __t.string(),
+  title: __t.string(),
+  xpInto: __t.u32(),
+  xpNeed: __t.u32(),
+  dailyBest: __t.u32(),
 });
 export type AdminProfileRow = __Infer<typeof AdminProfileRow>;
 
@@ -258,6 +318,19 @@ export const AdminSummaryRow = __t.object("AdminSummaryRow", {
   liveMatches: __t.u32(),
 });
 export type AdminSummaryRow = __Infer<typeof AdminSummaryRow>;
+
+export const AdminTierRow = __t.object("AdminTierRow", {
+  bronze: __t.u32(),
+  silver: __t.u32(),
+  gold: __t.u32(),
+  diamond: __t.u32(),
+  leader: __t.string(),
+  leaderRating: __t.i32(),
+});
+export type AdminTierRow = __Infer<typeof AdminTierRow>;
+
+export const AdminTiers = __t.object("AdminTiers", {});
+export type AdminTiers = __Infer<typeof AdminTiers>;
 
 export const Bug = __t.object("Bug", {
   id: __t.u64(),
@@ -343,6 +416,18 @@ export const Event = __t.object("Event", {
   endsAt: __t.u64(),
 });
 export type Event = __Infer<typeof Event>;
+
+export const FlagCase = __t.object("FlagCase", {
+  id: __t.u64(),
+  target: __t.identity(),
+  targetName: __t.string(),
+  reason: __t.string(),
+  at: __t.timestamp(),
+  outcome: __t.string(),
+  closedBy: __t.string(),
+  note: __t.string(),
+});
+export type FlagCase = __Infer<typeof FlagCase>;
 
 export const Friend = __t.object("Friend", {
   id: __t.u64(),
@@ -704,6 +789,9 @@ export type MyStats = __Infer<typeof MyStats>;
 export const MyTransfer = __t.object("MyTransfer", {});
 export type MyTransfer = __Infer<typeof MyTransfer>;
 
+export const MyWarning = __t.object("MyWarning", {});
+export type MyWarning = __Infer<typeof MyWarning>;
+
 export const Notice = __t.object("Notice", {
   id: __t.u8(),
   maintenance: __t.bool(),
@@ -755,6 +843,7 @@ export const Player = __t.object("Player", {
   banUntil: __t.u64(),
   banReason: __t.string(),
   mutedUntil: __t.u64(),
+  signIn: __t.string(),
 });
 export type Player = __Infer<typeof Player>;
 
@@ -840,6 +929,11 @@ export const Report = __t.object("Report", {
   reason: __t.string(),
   at: __t.timestamp(),
   chat: __t.string(),
+  status: __t.string(),
+  outcome: __t.string(),
+  closedBy: __t.string(),
+  closedAt: __t.u64(),
+  note: __t.string(),
 });
 export type Report = __Infer<typeof Report>;
 
@@ -927,6 +1021,15 @@ export const Staff = __t.object("Staff", {
 });
 export type Staff = __Infer<typeof Staff>;
 
+export const StaffNote = __t.object("StaffNote", {
+  id: __t.u64(),
+  target: __t.identity(),
+  at: __t.timestamp(),
+  by: __t.string(),
+  text: __t.string(),
+});
+export type StaffNote = __Infer<typeof StaffNote>;
+
 export const Stats = __t.object("Stats", {
   identity: __t.identity(),
   plays0: __t.u32(),
@@ -1004,6 +1107,20 @@ export const Wallet = __t.object("Wallet", {
   firstWinDay: __t.u32(),
 });
 export type Wallet = __Infer<typeof Wallet>;
+
+export const Warning = __t.object("Warning", {
+  identity: __t.identity(),
+  text: __t.string(),
+  at: __t.timestamp(),
+  by: __t.string(),
+});
+export type Warning = __Infer<typeof Warning>;
+
+export const WarningView = __t.object("WarningView", {
+  text: __t.string(),
+  at: __t.timestamp(),
+});
+export type WarningView = __Infer<typeof WarningView>;
 
 export const WatchGame = __t.object("WatchGame", {});
 export type WatchGame = __Infer<typeof WatchGame>;

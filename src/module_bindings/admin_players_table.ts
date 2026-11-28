@@ -29,4 +29,5 @@ export default __t.row({
   quits: __t.u32(),
   recent: __t.u32(),
   role: __t.string(),
+  signIn: __t.string().name("sign_in"),
 });

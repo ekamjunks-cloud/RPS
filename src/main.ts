@@ -14,7 +14,7 @@ import {
   ticketHtml, titleHtml, backHtml, skinTrio, itemArt, ROAD, nextUnlock, reactionsInPack, phrasesInPack, xpForLevel, type ItemKind,
 } from './catalog';
 
-const VERSION = '2.6.6';
+const VERSION = '2.6.7';
 const REPORT_REASONS = ['Offensive name', 'Spam in chat', 'Stalling or quitting', 'Other'];
 // Contact us / privacy policy address. Put your support email here before launch.
 const SUPPORT_EMAIL = 'support@rps10.online';
@@ -181,7 +181,7 @@ async function connect() {
         .subscribe([tables.myPlayer, tables.myGame, tables.myHand, tables.myLog, tables.myTransfer, tables.leaderboard, tables.myChat,
           tables.myStats, tables.myHistory, tables.myAchievements, tables.seasonInfo, tables.dailyStats,
           tables.myFriends, tables.myInvites, tables.watchGame, tables.watchLog,
-          tables.myItems, tables.serverInfo, tables.weeklyBoard, tables.myRank, tables.friendsBoard, tables.myRecent, tables.playerProfile]);
+          tables.myItems, tables.serverInfo, tables.weeklyBoard, tables.myRank, tables.friendsBoard, tables.myRecent, tables.playerProfile, tables.myWarning]);
     })
     .onAutomaticReconnect(() => { if (my === gen) { net(null); watchForUpdate(); } })
     .onDisconnect(() => { if (my === gen && connected) net('Reconnecting…'); })
@@ -213,7 +213,7 @@ async function connect() {
   for (const t of [conn.db.myPlayer, conn.db.myGame, conn.db.myHand, conn.db.myLog, conn.db.myTransfer, conn.db.leaderboard, conn.db.myChat,
     conn.db.myStats, conn.db.myHistory, conn.db.myAchievements, conn.db.seasonInfo, conn.db.dailyStats,
     conn.db.myFriends, conn.db.myInvites, conn.db.watchGame, conn.db.watchLog,
-    conn.db.myItems, conn.db.serverInfo, conn.db.weeklyBoard, conn.db.myRank, conn.db.friendsBoard, conn.db.myRecent, conn.db.playerProfile] as any[]) {
+    conn.db.myItems, conn.db.serverInfo, conn.db.weeklyBoard, conn.db.myRank, conn.db.friendsBoard, conn.db.myRecent, conn.db.playerProfile, conn.db.myWarning] as any[]) {
     t.onInsert(changed); t.onDelete(changed);
     if (typeof t.onUpdate === 'function') t.onUpdate(changed);
   }
@@ -342,6 +342,7 @@ function sync() {
     return;
   }
   if (G) leaveGameScreen();
+  checkWarning();
   setTrack('lobby');
   if (me.watching) { renderWatch(); return; }
   if (showing('scrWatch')) toLobby();
@@ -363,6 +364,19 @@ function sync() {
   else if (me.waiting === 'room') waitScreen('Waiting for friend', me.roomCode, 'Send this code to your friend');
   else if (!showing('scrLobby')) toLobby();
 }
+
+// a message from the team (after a report): shown in the lobby until they tap OK
+let warnShown = '';
+function checkWarning() {
+  const w = first(conn.db.myWarning.iter());
+  if (!w) { warnShown = ''; $('warnModal').classList.add('hide'); return; }
+  const key = `${w.at.microsSinceUnixEpoch}`;
+  if (warnShown === key) return;
+  warnShown = key;
+  $('warnText').textContent = w.text;
+  $('warnModal').classList.remove('hide');
+}
+$('warnOk').onclick = () => { $('warnModal').classList.add('hide'); call('ackWarning'); };
 
 function leaveGameScreen() {
   showLog(false); showChat(false);
