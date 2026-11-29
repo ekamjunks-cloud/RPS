@@ -1643,3 +1643,14 @@ describe('rate limits', () => {
     a.call(mod.addFriend, { name: 'pal40' }); // accepts theirs: not limited
   });
 });
+
+describe('guest names', () => {
+  it('gives 1,200 players joining at the same moment unique short names, without hanging', () => {
+    const { test, client } = setup();
+    for (let i = 0; i < 1200; i++) client('g' + i);
+    const names = (Array.from(test.db.player.iter()) as any[]).map(p => p.name);
+    expect(new Set(names).size).toBe(1200);
+    expect(names.every(n => /^Guest_\d{5,9}$/.test(n))).toBe(true);
+    expect(names.filter(n => n.length === 11).length).toBeGreaterThan(1150); // nearly all keep 5 digits
+  });
+});

@@ -1965,6 +1965,22 @@ export const adminSetRole = spacetimedb.reducer({ name: t.string(), role: t.stri
 });
 
 // ---------- connections ----------
+/**
+ * A free guest name: Guest_ and 5 random digits, more digits only if those are taken (never more than 9).
+ * Uses secretRng: the per-call random numbers were too alike when many players joined at once, so clashes
+ * snowballed into ever longer names until the number got too big for JavaScript and the loop never ended.
+ */
+function freeGuestName(ctx: Ctx): string {
+  const rng = secretRng(ctx);
+  for (let digits = 5; digits <= 9; digits++) {
+    const lo = 10 ** (digits - 1);
+    for (let tries = 0; tries < 20; tries++) {
+      const name = 'Guest_' + (lo + rng(9 * lo));
+      if (!ctx.db.player.nameKey.find(name.toLowerCase())) return name;
+    }
+  }
+  return 'Guest_' + hexOf(ctx.sender).slice(-12); // practically never: unique to this player
+}
 export const onConnect = spacetimedb.clientConnected(ctx => {
   if (ctx.db.sweepTimer.count() === 0n) {
     ctx.db.sweepTimer.insert({ scheduledId: 0n, scheduledAt: ScheduleAt.interval(SWEEP_EVERY_MICROS) });
@@ -1977,11 +1993,7 @@ export const onConnect = spacetimedb.clientConnected(ctx => {
   const p = ctx.db.player.identity.find(ctx.sender);
   if (!p) {
     // first visit: a guest profile, so they can play before signing up
-    let name = '';
-    for (let digits = 5; ; digits++) {
-      name = 'Guest_' + ctx.random.integerInRange(10 ** (digits - 1), 10 ** digits - 1);
-      if (!ctx.db.player.nameKey.find(name.toLowerCase())) break;
-    }
+    const name = freeGuestName(ctx);
     ctx.db.player.insert({
       identity: ctx.sender, name, nameKey: name.toLowerCase(), isGuest: true,
       rating: 1000, wins: 0, losses: 0, draws: 0, tutorialDone: false, practiceDone: false,

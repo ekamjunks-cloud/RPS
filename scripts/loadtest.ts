@@ -5,7 +5,7 @@ import { DbConnection, tables } from '../src/module_bindings';
 
 const PLAYERS = Number(process.argv[2] || 100);
 const SECONDS = Number(process.argv[3] || 90);
-const HOST = 'http://127.0.0.1:3000', DB = 'rps10';
+const HOST = 'http://127.0.0.1:3000', DB = process.env.LOAD_DB || 'rps10';
 if (!/127\.0\.0\.1|localhost/.test(HOST)) throw new Error('local test server only');
 
 const times: Record<string, number[]> = {};
@@ -74,7 +74,10 @@ const report = () => {
 
 const conns: DbConnection[] = [];
 const t0 = Date.now();
-for (let i = 0; i < PLAYERS; i++) { conns.push(await bot(i)); if (i % 25 === 24) await new Promise(r => setTimeout(r, 200)); }
+for (let i = 0; i < PLAYERS; i++) {
+  conns.push(await bot(i));
+  if (i % 25 === 24) { await new Promise(r => setTimeout(r, 200)); if (i % 100 === 99) console.log(`  connected ${i + 1} in ${((Date.now() - t0) / 1000).toFixed(1)}s`); }
+}
 console.log(`${PLAYERS} players connected in ${((Date.now() - t0) / 1000).toFixed(1)}s, playing for ${SECONDS}s…`);
 const tick = setInterval(() => console.log(`  ${Math.round((Date.now() - t0) / 1000)}s: ${matchesDone} matches finished`), 15000);
 await new Promise(r => setTimeout(r, SECONDS * 1000));
