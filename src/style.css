@@ -1261,7 +1261,7 @@ body.finalRound .gRound small{color:var(--gold)}
 }
 /* reduce motion: calmer animations everywhere */
 body.calm *,body.calm *::before,body.calm *::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
-.hud .side{min-width:0;overflow:hidden}
+.hud .side{min-width:0;overflow-x:clip;overflow-y:visible} /* clip long names sideways only, so aura badges (crown, gem) can rise above the avatar */
 .hud .side .who{flex:1;min-width:0}
 .hud .side .nm{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hud .side .ava{flex:0 0 auto}
@@ -1882,3 +1882,15 @@ body.chatCool #chatGap{color:var(--gold)}
 a.ri{text-decoration:none;color:inherit}
 
 .warnText{margin:10px 0 8px;padding:12px 14px;border-radius:14px;background:rgba(255,200,61,.1);border:1px solid rgba(255,200,61,.35);font-weight:700;line-height:1.45;white-space:pre-wrap;text-align:left}
+
+/* leaderboard: "coming soon" until LEADERBOARD_OPEN in main.ts */
+.soonTag{font:400 13px var(--display);letter-spacing:.5px;padding:4px 10px;border-radius:999px;background:rgba(255,200,61,.16);color:var(--gold);border:1px solid rgba(255,200,61,.4)}
+.lbSoon{display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;padding:18px 8px 8px}
+.lbSoon h3{margin:0;font:400 24px var(--display)}
+.lbSoon p{margin:0;max-width:34ch;line-height:1.45}
+.lbSoonIc{width:64px;height:64px;border-radius:20px;display:flex;align-items:center;justify-content:center;background:rgba(255,200,61,.14);color:var(--gold)}
+.lbSoonIc svg{width:36px;height:36px}
+.lbSoonRank{display:flex;align-items:center;gap:10px;margin-top:6px;padding:10px 14px;border-radius:16px;background:var(--panelHi);border:1px solid var(--line);text-align:left}
+.lbSoonRank .tb{width:40px;height:40px}
+.lbSoonRank small{display:block;color:var(--muted);font-size:12px;font-weight:700}
+#boardSheet.lbClosed .shTabs [data-tab="week"],#boardSheet.lbClosed .shTabs [data-tab="month"]{display:none}

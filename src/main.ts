@@ -14,7 +14,7 @@ import {
   ticketHtml, titleHtml, backHtml, skinTrio, itemArt, ROAD, nextUnlock, reactionsInPack, phrasesInPack, xpForLevel, type ItemKind,
 } from './catalog';
 
-const VERSION = '2.6.12';
+const VERSION = '2.6.13';
 const REPORT_REASONS = ['Offensive name', 'Spam in chat', 'Stalling or quitting', 'Other'];
 // Contact us / privacy policy address. Put your support email here before launch.
 const SUPPORT_EMAIL = 'support@rps10.online';
@@ -29,6 +29,9 @@ const ACCOUNTS: boolean = true;
 // true: Play Online needs a signed-in account. false: guests can play online too; signing in just keeps
 // progress across devices and gives a chosen name. Keep it in step with requireAccount in spacetimedb/src/config.ts.
 const ONLINE_NEEDS_ACCOUNT: boolean = false;
+// The leaderboards show "Coming soon" until there are enough players. Ratings, ranks and weekly points keep
+// counting in the background, so switching this to true opens the boards with everyone's real standings.
+const LEADERBOARD_OPEN: boolean = false;
 const GOOGLE_KEY = 'rps10_google'; // remembers that this device was signed in with Google
 
 const COLORS: Record<string, string[]> = {
@@ -716,7 +719,7 @@ function renderNotice() {
 type Mode = 'ranked' | 'casual' | 'friend' | 'practice';
 let mode: Mode = (['ranked', 'casual', 'friend', 'practice'].includes(store.get('rps10_mode') || '') ? store.get('rps10_mode') : 'ranked') as Mode;
 const MODE_HINT: Record<Mode, string> = {
-  ranked: 'rated, counts on the leaderboards',
+  ranked: LEADERBOARD_OPEN ? 'rated, counts on the leaderboards' : 'rated, builds your rank',
   casual: 'a real opponent, no rating change',
   friend: 'a private room, send your friend a code',
   practice: 'against a bot, half XP and coins',
@@ -762,6 +765,13 @@ $('btnQuick').onclick = () => {
 /** The lobby's leaderboard card: your place this week and the top three. */
 function renderBoard() {
   if (!me) return;
+  $('btnBoard').classList.toggle('soon', !LEADERBOARD_OPEN);
+  if (!LEADERBOARD_OPEN) {
+    $('boardSub').textContent = 'Opening soon. Your ranked wins already count';
+    $('boardStack').innerHTML = '<span class="soonTag">Soon</span>';
+    if (isOpen('boardSheet')) renderBoardSheet();
+    return;
+  }
   const r: any = first(conn.db.myRank.iter());
   const top = Array.from(conn.db.weeklyBoard.iter()).sort((a, b) => b.points - a.points).slice(0, 3);
   $('boardSub').innerHTML = r && r.weekRank ? `This week you're <b>#${r.weekRank}</b> · ${r.weekPoints} pts`
@@ -2307,6 +2317,16 @@ function renderRoad() {
 // ---------- Leaderboard: this week and this month ----------
 let boardFriends = false;
 function renderBoardSheet() {
+  $('boardSheet').classList.toggle('lbClosed', !LEADERBOARD_OPEN);
+  if (!LEADERBOARD_OPEN) {
+    $('boardSheetTop').innerHTML = '';
+    $('boardSheetBody').innerHTML = `<div class="lbSoon"><span class="lbSoonIc">${STATIC_ICONS.trophy || ''}</span>`
+      + `<h3>Leaderboards are coming soon</h3>`
+      + `<p class="muted">We'll open this week's and this month's boards once more players have joined.</p>`
+      + `<p class="muted">Your ranked matches already count: your rating, rank and weekly points are saved, so you'll start in your real place when the boards open.</p>`
+      + `<div class="lbSoonRank">${tierBadge(tierOf(me.rating))}<span><b>${tierOf(me.rating).name} · ${fmt(me.rating)}</b><small>Your rank right now</small></span></div></div>`;
+    return;
+  }
   const week = sheetTab.boardSheet === 'week';
   const r: any = first(conn.db.myRank.iter());
   const day = info()?.day;
