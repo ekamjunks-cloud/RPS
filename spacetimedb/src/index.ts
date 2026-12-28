@@ -1354,7 +1354,7 @@ function enqueue(ctx: Ctx, casual: boolean) {
   assertNotBanned(ctx, p);
   assertOpen(ctx);
   if (config.requireAccount && p.isGuest) throw new SenderError('Create an account to play online');
-  if (!p.tutorialDone || !p.practiceDone) throw new SenderError('Finish the tutorial and a practice match first');
+  if (!p.tutorialDone) throw new SenderError('Finish the tutorial first'); // practice is optional
   const queued = ctx.db.queueEntry.identity.find(p.identity);
   if (queued && queued.casual === casual) return;
   checkSeason(ctx);

@@ -74,7 +74,7 @@ function setup() {
   return { test, client, fireNext, playOut };
 }
 
-describe('guests, tutorial and practice gate', () => {
+describe('guests and the tutorial', () => {
   it('gives a first-time visitor a guest profile', () => {
     const { client } = setup();
     const a = client('a');
@@ -82,16 +82,14 @@ describe('guests, tutorial and practice gate', () => {
     expect(a.me().name).toMatch(/^Guest_\d{5}$/);
   });
 
-  it('refuses the online queue to guests and to accounts that skipped the tutorial or practice', () => {
+  it('refuses the online queue to guests and to accounts that skipped the tutorial, but needs no practice match', () => {
     const { client } = setup();
     const a = client('a');
     expect(() => a.call(mod.joinQueue)).toThrow('Create an account');
     a.call(mod.claimName, { name: 'alice' });
     expect(() => a.call(mod.joinQueue)).toThrow('Finish the tutorial');
     a.call(mod.finishTutorial);
-    expect(() => a.call(mod.joinQueue)).toThrow('Finish the tutorial');
-    a.qualify();
-    expect(a.me()).toMatchObject({ practiceDone: true, isGuest: false, name: 'alice' });
+    expect(a.me()).toMatchObject({ practiceDone: false, isGuest: false, name: 'alice' });
     a.call(mod.joinQueue);
     expect(a.me().waiting).toBe('queue');
   });
@@ -347,7 +345,7 @@ describe('a match', () => {
 });
 
 describe('guest-only mode (accounts switched off)', () => {
-  it('lets guests play ranked once they have done the tutorial and a practice match', () => {
+  it('lets guests play ranked once they have done the tutorial', () => {
     config.requireAccount = false;
     try {
       const { test, client, playOut } = setup();

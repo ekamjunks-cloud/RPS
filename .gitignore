@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist-*/
 .env.local
 .claude/
 .DS_Store

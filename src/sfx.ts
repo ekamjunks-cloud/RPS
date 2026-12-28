@@ -21,7 +21,10 @@ function ctx(): AudioContext | null {
   if (ac.state === 'suspended' && !document.hidden) ac.resume().catch(() => {});
   return ac;
 }
-function audio(): AudioContext | null { return muted ? null : ctx(); }
+function audio(): AudioContext | null { return muted || siteMute ? null : ctx(); }
+/** Muted by the site the game runs on (CrazyGames has its own mute button). Doesn't touch the player's own settings. */
+let siteMute = false;
+export function setSiteMute(m: boolean) { siteMute = m; fadeMusic(); }
 
 export const isMuted = () => muted;
 export function setMuted(m: boolean) {
@@ -133,7 +136,7 @@ export function setTrack(t: Track) {
 const LEVEL: Record<string, number> = { lobby: 0.11, match: 0.07, final: 0.08 };
 function fadeMusic() {
   const a = ac; if (!a || !musicGain) return;
-  const target = musicOn && track ? LEVEL[track]! : 0;
+  const target = musicOn && track && !siteMute ? LEVEL[track]! : 0;
   musicGain.gain.cancelScheduledValues(a.currentTime);
   musicGain.gain.setTargetAtTime(target, a.currentTime, 0.6);
 }
@@ -179,7 +182,7 @@ export async function syncClock() {
   clockOffset = lo <= 0 && 0 <= hi ? 0 : Math.round((lo + hi) / 2); // fits already: leave it; otherwise the middle of what's possible
   lastBeat = -1;
 }
-if (location.protocol.startsWith('http')) { syncClock(); setInterval(syncClock, 10 * 60 * 1000); }
+if (!import.meta.env.VITE_PLATFORM && location.protocol.startsWith('http')) { syncClock(); setInterval(syncClock, 10 * 60 * 1000); }
 
 const midi = (n: number) => 440 * 2 ** ((n - 69) / 12);
 // 8 bars: bright (C Am F G), then darker (Am F C G); 88 beats a minute, played in eighth notes

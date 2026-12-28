@@ -4,7 +4,8 @@
 import './style.css';
 import { DbConnection, tables } from './module_bindings';
 import { KINDS, ICON, face, mini, TROPHY, SKULL, SHAKE, LOCK, CHAT, GEAR, EXIT, LIST, LOCKER, BAG, PLAY, FLAG, STATS, CALENDAR } from './art';
-import { sfx, unlock, isMuted, setMuted, isMusicOn, setMusicOn, setTrack } from './sfx';
+import { sfx, unlock, isMuted, setMuted, isMusicOn, setMusicOn, setTrack, setSiteMute } from './sfx';
+import { IS_WEB, IS_CRAZY, WEBSITE, initPortal, portalLoaded, portalPlaying, portalRoom, portalRoomLink } from './portal';
 import { burstAt, vibrate, winEffect, setReducedMotion, setVibration } from './fx';
 import { drawResultCard, type CardFormat } from './card';
 import { tierOf, nextTier, tierBadge, TIERS, ACHIEVEMENTS, achievementOf, achIcon, today, msToNextDay, msToSeasonEnd, seasonName, shortTime } from './ranks';
@@ -14,7 +15,7 @@ import {
   ticketHtml, titleHtml, backHtml, skinTrio, itemArt, ROAD, nextUnlock, reactionsInPack, phrasesInPack, xpForLevel, type ItemKind,
 } from './catalog';
 
-const VERSION = '2.6.13';
+const VERSION = '2.6.14';
 const REPORT_REASONS = ['Offensive name', 'Spam in chat', 'Stalling or quitting', 'Other'];
 // Contact us / privacy policy address. Put your support email here before launch.
 const SUPPORT_EMAIL = 'support@rps10.online';
@@ -25,7 +26,7 @@ const DB_NAME = import.meta.env.VITE_SPACETIMEDB_DB_NAME ?? 'rps-10-b7hi9';
 const TOKEN_KEY = `rps10_token:${HOST}/${DB_NAME}`;
 // false: guest-only, no sign-in anywhere. true: brings back accounts (Google sign-in / usernames).
 // Keep it in step with requireAccount in spacetimedb/src/config.ts.
-const ACCOUNTS: boolean = true;
+const ACCOUNTS: boolean = !IS_CRAZY; // CrazyGames doesn't allow other sign-ins: guests only there
 // true: Play Online needs a signed-in account. false: guests can play online too; signing in just keeps
 // progress across devices and gives a chosen name. Keep it in step with requireAccount in spacetimedb/src/config.ts.
 const ONLINE_NEEDS_ACCOUNT: boolean = false;
@@ -77,7 +78,6 @@ let lockPending = '';      // "gameId:round" while our lockIn is on its way to t
 let D: any = null;         // drag state
 let phaseKey = '', localDeadline = 0;
 let notice = '';           // a one-off message for the home screen
-let unlockedBefore = true;
 let clashDone = '';        // "gameId:round" whose clash effect has played
 let clashTimer: any = 0;
 let flipTimer: any = 0, faceDown = '', prevIntro = false, introSec = -1;
@@ -211,7 +211,7 @@ async function connect() {
       if (!asGoogle) store.set(TOKEN_KEY, issued); // this token *is* the guest profile on this device
       net(null);
       c.subscriptionBuilder()
-        .onApplied(() => { if (my === gen) { ready = true; afterConnect(); } })
+        .onApplied(() => { if (my === gen) { ready = true; portalLoaded(); afterConnect(); } })
         .onError((ec: any) => {
           if (my !== gen) return;
           // the server stopped sending our data (for example one of its views failed for this player): say so, report it, reconnect
@@ -311,8 +311,11 @@ let pendingRoom: string | null = (() => {
   }
   return ROOM_RE.test(code) ? code : null;
 })();
-const siteUrl = () => location.origin + location.pathname;
-const roomLink = (code: string) => `${siteUrl()}?room=${code}`;
+const ROOM_OF = (c: string | null) => { const v = (c || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); return ROOM_RE.test(v) ? v : null; };
+// On itch.io, links open the game on its own website (same server, so friends can meet). CrazyGames doesn't allow
+// links to the website: there, text is shared without a link and rooms use CrazyGames' own invite links.
+const siteUrl = () => IS_WEB ? location.origin + location.pathname : IS_CRAZY ? '' : WEBSITE;
+const roomLink = (code: string) => IS_CRAZY ? portalRoomLink(code) : `${siteUrl()}?room=${code}`;
 /** Joins a room from an invite link. Returns a message to show if it didn't work. */
 async function joinFromLink(code: string): Promise<string | null> {
   try { await (conn.reducers as any).joinRoom({ code }); return null; }
@@ -420,6 +423,7 @@ function checkWarning() {
 $('warnOk').onclick = () => { $('warnModal').classList.add('hide'); call('ackWarning'); };
 
 function leaveGameScreen() {
+  portalPlaying(false);
   showLog(false); showChat(false);
   G = null; localHand = null; prevPhase = null; lockPending = ''; selInFlight = 0;
   clearTimeout(clashTimer);
@@ -504,7 +508,7 @@ $('acctSheet').addEventListener('click', (e: Event) => {
 });
 $('acGoogle').onclick = () => { $('acctSheet').classList.add('hide'); googleSignIn(); };
 $('acEmail').onclick = () => { acView('acForm'); setTimeout(() => $('acMail').focus(), 50); };
-$('acBack').onclick = () => acView('acChoose');
+$('acBack').onclick = () => IS_WEB ? acView('acChoose') : acClose();
 $('acPass').addEventListener('input', acHint);
 $('acEye').onclick = () => {
   const p = $('acPass') as HTMLInputElement, show = p.type === 'password';
@@ -589,17 +593,17 @@ $('authForm').onsubmit = async (e: Event) => {
   if (!ok) return;
   overlay = null;
   toLobby();
-  if (pendingQueue) { pendingQueue = false; if (me && me.practiceDone) call('joinQueue'); }
+  if (pendingQueue) { pendingQueue = false; call('joinQueue'); }
 };
 
 /** "Get an account": Google sign-in when Firebase is set up, otherwise just a username. */
 async function startAccount() {
   const auth = await authReady;
-  if (auth && auth.configured && !google) return openAcct('choose');
+  if (auth && auth.configured && !google) return IS_WEB ? openAcct('choose') : openAcct('form', 'new'); // Google sign-in only works on the website
   openAuth(google ? 'Pick a username other players will see.' : 'Pick a name to play ranked. Your stats carry over.');
 }
 // the lobby button stays one tap for Google; "or use email" goes straight to the email form
-$('btnGoogle').onclick = () => { pendingQueue = false; if (!google && googleOn) googleSignIn(); else startAccount(); };
+$('btnGoogle').onclick = () => { pendingQueue = false; if (!google && googleOn && IS_WEB) googleSignIn(); else startAccount(); };
 $('btnEmailIn').onclick = () => { pendingQueue = false; openAcct('form', 'new'); };
 
 const MAIL_ICON = '<svg class="gG mailG" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="3" fill="none" stroke="#2a83f0" stroke-width="2.2"/><path d="m4 7.5 8 6 8-6" fill="none" stroke="#2a83f0" stroke-width="2.2" stroke-linejoin="round"/></svg>';
@@ -608,7 +612,7 @@ function renderAccount() {
   if (!me) return;
   const rows: string[] = [];
   rows.push(`<div class="ri acct">${avatarHtml(me.avatar, me.frame, 40)}<span><b>${esc(me.name)}</b><small>${google ? (google.provider === 'email' ? `Signed in as ${esc(google.email)}` : 'Signed in with Google') : me.isGuest ? 'Guest: progress is saved on this device only' : 'Account'}</small></span></div>`);
-  if (me.isGuest) rows.push(`<button class="ri" type="button" data-acct="signin"><span class="${!google && googleOn ? 'gRow' : ''}">${google ? 'Choose a username' : googleOn ? `<span class="gLine">${GOOGLE_G}Continue with Google</span>` : 'Create account'}<small>Keep your progress on every device</small></span><span class="chev">›</span></button>`);
+  if (me.isGuest && ACCOUNTS && (IS_WEB || google || !googleOn)) rows.push(`<button class="ri" type="button" data-acct="signin"><span class="${!google && googleOn ? 'gRow' : ''}">${google ? 'Choose a username' : googleOn ? `<span class="gLine">${GOOGLE_G}Continue with Google</span>` : 'Create account'}<small>Keep your progress on every device</small></span><span class="chev">›</span></button>`);
   if (me.isGuest && !google && googleOn) rows.push(`<button class="ri" type="button" data-acct="email"><span class="gRow"><span class="gLine">${MAIL_ICON}Continue with email</span><small>Sign in or create an account with a password</small></span><span class="chev">›</span></button>`);
   if (google) rows.push('<button class="ri" type="button" data-acct="signout"><span>Sign out</span><span class="chev">›</span></button>');
   rows.push('<button class="ri red" type="button" data-acct="delete"><span>Delete account</span><span class="chev">›</span></button>');
@@ -658,8 +662,8 @@ function renderMe() {
   $('guestCard').classList.toggle('hide', !ACCOUNTS || !me.isGuest);
   $('guestText').textContent = google ? 'Pick a username to finish your account.'
     : googleOn ? 'Sign in to keep your progress on every device.' : 'Create an account to pick your own name.';
-  $('btnGoogle').innerHTML = google ? 'Choose a username' : googleOn ? `${GOOGLE_G}Continue with Google` : 'Create account';
-  $('btnEmailIn').classList.toggle('hide', !!google || !googleOn);
+  $('btnGoogle').innerHTML = google ? 'Choose a username' : googleOn && !IS_WEB ? 'Sign in with email' : googleOn ? `${GOOGLE_G}Continue with Google` : 'Create account';
+  $('btnEmailIn').classList.toggle('hide', !!google || !googleOn || !IS_WEB);
   renderLevel();
   renderDaily();
   renderModes();
@@ -726,16 +730,12 @@ const MODE_HINT: Record<Mode, string> = {
 };
 const MODE_NAME_SHORT: Record<Mode, string> = { ranked: 'Ranked', casual: 'Unranked', friend: 'Friend', practice: 'Practice' };
 function renderModes() {
-  const locked = !me.practiceDone;
-  const shown: Mode = locked && (mode === 'ranked' || mode === 'casual') ? 'practice' : mode;
   document.querySelectorAll<HTMLButtonElement>('#modes [data-mode]').forEach(b => {
     const m = b.dataset.mode as Mode;
-    b.classList.toggle('on', m === shown);
-    b.setAttribute('aria-selected', String(m === shown));
-    b.disabled = locked && (m === 'ranked' || m === 'casual');
+    b.classList.toggle('on', m === mode);
+    b.setAttribute('aria-selected', String(m === mode));
   });
-  mode = shown;
-  $('modeHint').innerHTML = locked ? 'Finish one practice match to unlock <b>Ranked</b> and <b>Unranked</b>' : `<b>${MODE_NAME_SHORT[mode]}:</b> ${MODE_HINT[mode]}`;
+  $('modeHint').innerHTML = `<b>${MODE_NAME_SHORT[mode]}:</b> ${MODE_HINT[mode]}`;
   $('quickIc').innerHTML = PLAY;
   $('quickTx').textContent = mode === 'friend' ? 'PLAY A FRIEND' : mode === 'practice' ? 'PRACTICE' : mode === 'casual' ? 'PLAY UNRANKED' : 'PLAY RANKED';
   const maint = maintOn() && (mode === 'ranked' || mode === 'casual' || mode === 'friend');
@@ -757,7 +757,6 @@ $('btnQuick').onclick = () => {
     setTimeout(() => $('joinCode').focus(), 50);
     return;
   }
-  if (!me.practiceDone) { homeMsg('Finish one practice match first'); return; }
   if (ONLINE_NEEDS_ACCOUNT && me.isGuest) { pendingQueue = true; return void startAccount(); }
   call(mode === 'casual' ? 'joinCasual' : 'joinQueue');
 };
@@ -1139,11 +1138,11 @@ function waitScreen(title: string, code: string, sub: string) {
   $('waitSub').textContent = sub;
   $('btnCancelWait').onclick = () => call(code ? 'closeRoom' : 'leaveQueue');
   $('btnShareCode').classList.toggle('hide', !code);
-  $('linkRow').classList.toggle('hide', !code);
+  $('linkRow').classList.toggle('hide', !code || !roomLink(code));
   if (code) $('waitLink').textContent = roomLink(code).replace(/^https?:\/\//, '');
   if (code && challengePending) {
     challengePending = false;
-    navigator.clipboard.writeText(roomLink(code)).then(() => toast('Challenge link copied. Send it to a friend!'), () => toast('Your room is ready. Share the link below.'));
+    navigator.clipboard.writeText(roomLink(code) || code).then(() => toast(roomLink(code) ? 'Challenge link copied. Send it to a friend!' : 'Room code copied. Send it to a friend!'), () => toast('Your room is ready. Share the link below.'));
   }
   if (!showing('scrWait')) show('scrWait');
   fromWait = true;
@@ -1162,18 +1161,19 @@ $('friendClose').onclick = () => $('friendModal').classList.add('hide');
 // ---------- sharing ----------
 async function share(text: string, button: any, url = siteUrl()) {
   try {
-    if (navigator.share) { await navigator.share({ title: 'RPS 10', text, url }); return; }
-    await navigator.clipboard.writeText(`${text} ${url}`);
+    if (navigator.share) { await navigator.share(url ? { title: 'RPS 10', text, url } : { title: 'RPS 10', text }); return; }
+    await navigator.clipboard.writeText(`${text} ${url}`.trim());
     const old = button.textContent; button.textContent = 'Copied!'; setTimeout(() => { button.textContent = old; }, 1500);
   } catch (e: any) {
     // the player closed the share sheet, or the clipboard isn't available: show the text instead
-    if (!e || e.name !== 'AbortError') toast(`${text} ${url}`);
+    if (!e || e.name !== 'AbortError') toast(`${text} ${url}`.trim());
   }
 }
 $('btnInvite').onclick = () => share('Play me at RPS 10: rock paper scissors with a 10-card hand.', $('btnInvite'));
 $('btnShareCode').onclick = () => {
   const code = $('waitCode').dataset.code;
-  share(`Play me at RPS 10 ✂️ Tap to join my room (code ${code}):`, $('btnShareCode'), roomLink(code));
+  const link = roomLink(code);
+  share(link ? `Play me at RPS 10 ✂️ Tap to join my room (code ${code}):` : `Play me at RPS 10 ✂️ Choose Friend and enter my room code: ${code}`, $('btnShareCode'), link);
 };
 $('btnCopyLink').onclick = async () => {
   const link = roomLink($('waitCode').dataset.code);
@@ -1216,7 +1216,7 @@ function renderTut() {
   $('tutTitle').textContent = t.title;
   $('tutText').textContent = t.text;
   $('tutDots').innerHTML = TUT.map((_, i) => `<i class="${i === tutStep ? 'on' : ''}"></i>`).join('');
-  $('tutNext').textContent = !last ? 'Next' : tutFirst ? 'Play a practice match' : 'Got it';
+  $('tutNext').textContent = !last ? 'Next' : tutFirst ? 'Start playing' : 'Got it';
   $('tutNext').disabled = false;
   $('tutBack').style.visibility = tutStep > 0 || !tutFirst ? 'visible' : 'hidden';
 }
@@ -1226,7 +1226,7 @@ $('tutNext').onclick = async () => {
   $('tutNext').disabled = true;
   store.set('rps10_tut', '1');
   dismissed = null;
-  if (await call('finishTutorial')) await call('startPractice');
+  await call('finishTutorial'); // the lobby opens by itself, with every match type ready to play
   $('tutNext').disabled = false;
 };
 $('tutBack').onclick = () => { if (tutStep > 0) { tutStep--; renderTut(); } else if (!tutFirst) { overlay = null; toLobby(); } };
@@ -1239,7 +1239,7 @@ function onState(s: any) {
   const isRematch = firstOfGame && !!G && !!G.ended; // straight from one end screen into the next match
   G = s;
   if (firstOfGame) {
-    unlockedBefore = !!(me && me.practiceDone); prevPhase = null; prevRound = null; localHand = null; localSel = null;
+    prevPhase = null; prevRound = null; localHand = null; localSel = null;
     selInFlight = 0; lockPending = ''; clashDone = ''; handSig = ''; oppBacks = -1; lastSec = -1;
     achNew = [];
     $('over').classList.add('hide');
@@ -1248,6 +1248,7 @@ function onState(s: any) {
   }
   fromWait = false;
   if (!showing('scrGame')) show('scrGame');
+  portalPlaying(!s.ended);
 
   // hand: keep local order unless the server's card set changed
   const serverIds = s.you.hand.map((c: any) => c.id).slice().sort().join();
@@ -1581,7 +1582,6 @@ function showEnd() {
   if (G.xpGain) chips.push(`<span class="xp">+${G.xpGain} XP</span>`);
   if (G.coinGain) chips.push(`<span class="coins"><i class="coin"></i>+${G.coinGain}</span>`);
   if (G.rated) chips.push(`<span class="${G.ratingChange >= 0 ? 'up' : 'down'}">Rating ${G.ratingChange >= 0 ? '+' : ''}${G.ratingChange}</span>`);
-  if (me && !unlockedBefore && me.practiceDone && G.opp.isBot && e.reason === 'points') chips.push('<span class="up">Online play unlocked</span>');
   if (G.mode === 'daily') { const st = dailyState(); if (st.streak) chips.push(`${st.streak}-day streak`); }
   for (const k of achNew) { const a = achievementOf(k); if (a) chips.push(`<span class="up achChip">${achIcon(a.key, 18)} ${esc(a.name)}</span>`); }
   $('endChips').innerHTML = chips.map(c => `<span class="ec">${c}</span>`).join('');
@@ -1639,7 +1639,7 @@ async function renderShare() {
       format: fmt, result: G.ended.result, you: G.you.name, opp: G.opp.name, youScore: G.you.score, oppScore: G.opp.score,
       youAvatar: me ? me.avatar : 'rocky', oppAvatar: G.opp.avatar, youRating: me ? me.rating : 1000, oppRating: G.opp.rating, oppIsBot: !!G.opp.isBot,
       mode: MODE_LABEL[G.mode] || '', rounds: G.log.map((l: any) => ({ you: l.you, result: l.result })),
-      rated: G.rated, ratingChange: G.ratingChange, link: siteUrl().replace(/^https?:\/\//, '').replace(/\/$/, ''),
+      rated: G.rated, ratingChange: G.ratingChange, link: siteUrl().replace(/^https?:\/\//, '').replace(/\/$/, '') || 'RPS 10',
     });
     if (gen !== shareGen) return; // switched size while drawing
     shareCache[fmt] = blob;
@@ -1665,13 +1665,13 @@ const shareText = () => !G ? 'RPS 10' : G.ended && G.ended.result === 'win'
   ? `I just won ${G.you.score}–${G.opp.score} at RPS 10. Think you can beat me?` : `${G.you.score}–${G.opp.score} at RPS 10. Can you do better?`;
 $('shareGo').onclick = async () => {
   if (!shareFile || !G) return;
-  const text = `${shareText()} ${siteUrl()}`;
+  const text = `${shareText()} ${siteUrl()}`.trim();
   // phones share the image itself; elsewhere share the text and link, or save the image
   if (navigator.canShare && navigator.canShare({ files: [shareFile] })) {
     try { await navigator.share({ files: [shareFile], text }); }
     catch (e: any) { if (!e || e.name !== 'AbortError') toast("Couldn't open sharing. Use Save image instead."); }
   } else if (navigator.share) {
-    try { await navigator.share({ title: 'RPS 10', text: shareText(), url: siteUrl() }); } catch {}
+    try { await navigator.share(siteUrl() ? { title: 'RPS 10', text: shareText(), url: siteUrl() } : { title: 'RPS 10', text: shareText() }); } catch {}
   } else { $('shareSave').click(); toast('Image saved. Post it anywhere!'); }
 };
 $('shareSave').onclick = () => {
@@ -1680,10 +1680,12 @@ $('shareSave').onclick = () => {
   a.href = shareUrl; a.download = shareFile ? shareFile.name : 'rps10-result.png';
   document.body.appendChild(a); a.click(); a.remove();
 };
+const COPY_LABEL = IS_CRAZY ? 'Copy text' : 'Copy link';
+$('shareCopy').querySelector('span')!.textContent = COPY_LABEL;
 $('shareCopy').onclick = async () => {
   const lbl = $('shareCopy').querySelector('span')!;
-  try { await navigator.clipboard.writeText(`${shareText()} ${siteUrl()}`); lbl.textContent = 'Copied!'; setTimeout(() => { lbl.textContent = 'Copy link'; }, 1500); }
-  catch { toast(siteUrl()); }
+  try { await navigator.clipboard.writeText(`${shareText()} ${siteUrl()}`.trim()); lbl.textContent = 'Copied!'; setTimeout(() => { lbl.textContent = COPY_LABEL; }, 1500); }
+  catch { toast(siteUrl() || shareText()); }
 };
 // Challenge: leave this match, open a friend room, and copy its invite link
 let challengePending = false;
@@ -1780,7 +1782,6 @@ function askExit() {
     : G.mode === 'casual' ? "Leaving counts as a loss, with no XP or coins. Your rating doesn't change."
     : G.mode === 'room' ? `Your friend wins this match.`
     : G.mode === 'daily' ? "It counts as a loss and uses up today's try."
-    : me && !me.practiceDone ? 'It counts as a loss, and you still need one finished practice match to unlock online play.'
     : 'It counts as a loss.';
   closeModals();
   $('confirmLeave').classList.remove('hide');
@@ -2399,7 +2400,7 @@ function renderSettings() {
   $('setMatch').classList.toggle('hide', !inMatch);
   $('setReport').classList.toggle('hide', !inMatch || !G || G.opp.isBot);
   renderAccount();
-  $('setTeam').classList.toggle('hide', !(me && (me.isAdmin || me.isMod)));
+  if (IS_WEB) $('setTeam').classList.toggle('hide', !(me && (me.isAdmin || me.isMod)));
   $('setVer').textContent = `RPS 10 · version ${VERSION}`;
   $('setContact').href = SUPPORT_EMAIL ? `mailto:${SUPPORT_EMAIL}` : './privacy.html#contact';
   $('setContactSub').textContent = SUPPORT_EMAIL || 'Use Report a bug';
@@ -2735,7 +2736,7 @@ document.addEventListener('keydown', e => {
     if (G && !G.ended && showing('scrGame')) { openSheet('settingsSheet'); settingsPage('setMain'); }
     return;
   }
-  if ((e.key === 'f' || e.key === 'F') && !open) {
+  if ((e.key === 'f' || e.key === 'F') && !open && !IS_CRAZY) { // CrazyGames has its own fullscreen button
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     else document.documentElement.requestFullscreen?.().catch(() => {});
     return;
@@ -2766,7 +2767,7 @@ document.addEventListener('keydown', e => {
 const standalone = () => matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone === true;
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 let installEvt: any = null;
-function showInstall(on: boolean) { $('btnInstall').classList.toggle('hide', !on); $('installSep').classList.toggle('hide', !on); }
+function showInstall(on: boolean) { on = on && IS_WEB; $('btnInstall').classList.toggle('hide', !on); $('installSep').classList.toggle('hide', !on); }
 addEventListener('beforeinstallprompt', (e: any) => { e.preventDefault(); installEvt = e; showInstall(true); });
 addEventListener('appinstalled', () => { installEvt = null; showInstall(false); toast('Installed! Find RPS 10 on your home screen.'); });
 if (isIOS && !standalone()) showInstall(true); // Safari has no install prompt: show the steps instead
@@ -2778,13 +2779,13 @@ $('btnInstall').onclick = async () => {
   } else if (isIOS) $('iosInstall').classList.remove('hide');
 };
 $('iosInstallOk').onclick = () => $('iosInstall').classList.add('hide');
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+if (IS_WEB && import.meta.env.PROD && 'serviceWorker' in navigator) {
   addEventListener('load', () => { navigator.serviceWorker.register('./sw.js').catch(() => {}); });
 }
 
 // ---------- browser details ----------
 // leaving the page mid-match asks first
-addEventListener('beforeunload', e => { if (G && !G.ended && showing('scrGame')) { e.preventDefault(); e.returnValue = ''; } });
+addEventListener('beforeunload', e => { if (IS_WEB && G && !G.ended && showing('scrGame')) { e.preventDefault(); e.returnValue = ''; } });
 // the tab title flashes when it's your turn and you're in another tab
 const TITLE = document.title;
 let titleTimer: any = 0;
@@ -2855,11 +2856,24 @@ function renderUpdate() {
   bar.classList.toggle('hide', !newVersion);
 }
 $('updateBar').addEventListener('click', () => location.reload());
-if (import.meta.env.PROD) { setInterval(checkVersion, 5 * 60 * 1000); addEventListener('focus', checkVersion); }
+if (IS_WEB && import.meta.env.PROD) { setInterval(checkVersion, 5 * 60 * 1000); addEventListener('focus', checkVersion); }
 if (import.meta.env.DEV) (window as any).__checkVersion = checkVersion;
+
+// ---------- other sites (itch.io, CrazyGames) ----------
+document.body.classList.toggle('portal', !IS_WEB);
+if (!IS_WEB) document.querySelectorAll('.webOnly').forEach(el => el.remove());
+if (IS_CRAZY) {
+  for (const el of [$('btnInvite'), $('btnInvite').previousElementSibling]) el.classList.add('hide'); // nothing to link to
+  // the game sits in a frame there: these keys must not scroll the page around it
+  addEventListener('keydown', e => {
+    if (['ArrowUp', 'ArrowDown', ' '].includes(e.key) && e.target === document.body) e.preventDefault();
+  });
+}
 
 // ---------- boot ----------
 (async () => {
+  await initPortal(v => { setSiteMute(v.muteAudio); document.body.classList.toggle('siteNoChat', v.disableChat); if (v.disableChat) showChat(false); });
+  pendingRoom = ROOM_OF(portalRoom()) || pendingRoom;
   // only wait for Firebase if this device was signed in with Google last time
   if (ACCOUNTS && store.get(GOOGLE_KEY)) {
     try { const auth = await authReady; google = auth ? await auth.restore() : null; } catch { google = null; }

@@ -1894,3 +1894,68 @@ a.ri{text-decoration:none;color:inherit}
 .lbSoonRank .tb{width:40px;height:40px}
 .lbSoonRank small{display:block;color:var(--muted);font-size:12px;font-weight:700}
 #boardSheet.lbClosed .shTabs [data-tab="week"],#boardSheet.lbClosed .shTabs [data-tab="month"]{display:none}
+
+/* ---------- on other sites (itch.io, CrazyGames) ----------
+   There the game runs in a wide, short frame (800x450 up to about 1280x720), which the phone and desktop layouts
+   above don't suit. "portal" is only on the body in those builds, so the website is untouched. */
+body.portal{overscroll-behavior:none}
+body.siteNoChat :is(#btnChat,#sideChat,.bub){display:none!important}
+@media (min-width:700px) and (max-height:760px){
+  .portal #scrGame{padding:0}
+  .portal .gameLayout{flex-direction:row;justify-content:center;gap:16px;padding:8px 14px;height:100dvh;min-height:0}
+  .portal .gameMain{position:relative;flex:1 1 0;width:auto;min-width:0;max-width:980px;height:100%;min-height:0;padding:0;gap:clamp(3px,1dvh,8px)}
+  /* one header row: Settings, the scoreboard, Exit */
+  .portal .gTop{position:absolute;left:0;right:0;top:0;min-height:0}
+  .portal .gTop .gBtn{width:44px;height:44px;padding:0;justify-content:center}
+  .portal .gTop :is(.gl,.dk){position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  .portal .gRound{display:none}
+  .portal .hud{margin:0 54px;padding:5px 12px 7px;gap:4px 10px;z-index:7}
+  .portal .hud .ava{--s:34px!important}
+  .portal .score .pts{font-size:32px}
+  .portal .rounds i{height:15px}
+  .portal .rounds b{display:block;font-size:11px;line-height:15px}
+  /* the count of what they can still hold says more than ten tiny card backs */
+  .portal .oppRow{flex-direction:row;justify-content:center;min-height:0;gap:10px}
+  .portal .oppHand{min-height:0;height:26px}
+  .portal .ob{width:17px;height:24px}
+  .portal .ob .cbl{font-size:0}
+  .portal .oppRow .tracker{font-size:12px}
+  .portal .oppRow .tracker .tkl{display:inline;font-size:11px}
+  .portal .arena{min-height:0;padding:8px 12px;container-type:size}
+  .portal .slotWrap{gap:4px}
+  .portal .slot{width:auto;height:min(calc(100cqh - 24px),240px)}
+  .portal .center-ring{width:clamp(56px,34cqh,84px);height:clamp(56px,34cqh,84px)}
+  .portal .hint{min-height:18px;font-size:13px}
+  .portal .hint kbd,.portal .hand .kbd,.portal .btn .dk{font-size:11px}
+  .portal .hand{width:auto;max-width:none;align-self:center;padding:8px 0 4px;gap:clamp(6px,.8vw,10px);
+    grid-template-columns:repeat(10,min(7vw,12.6dvh,80px))}
+  .portal .hand .cnm{display:none}
+  .portal .gBar{width:100%;max-width:560px;margin:0 auto;grid-template-columns:auto auto 1fr}
+  .portal .gBar .gBtn,.portal .gBar .btn.action{height:clamp(42px,9.6dvh,54px)}
+  .portal .gBar .btn.action{grid-column:auto;font-size:20px}
+  .portal .prep{gap:clamp(4px,2cqh,10px);padding:8px}
+  .portal .prep h2{font-size:clamp(20px,13cqh,28px)}
+  .portal .prep p{display:none}
+  .portal .prep .pt{position:absolute;right:20px;top:12px;font-size:40px}
+  .portal .prep .btn.prepReady{margin-top:0;padding:9px 26px;font-size:20px}
+  .portal .banner .b2,.portal .inNote{font-size:14px}
+  /* the lobby fills the frame and scrolls inside it, so Play is always on screen */
+  .portal #scrLobby.on{height:100dvh;min-height:0;overflow:hidden}
+  .portal .lobby{overflow-y:auto;overscroll-behavior:contain}
+}
+@media (min-width:980px) and (max-height:760px){
+  .portal #scrLobby{padding:12px 24px}
+  .portal .lobby{padding-top:4px}
+  .portal .tabbar{top:0}
+  .portal .playDock{padding:12px 0 10px;gap:7px}
+  .portal .btn.play{height:54px;font-size:25px}
+  .portal .lobby .hero .ava{--s:76px!important}
+  .portal .log{width:240px;flex-basis:240px;max-height:none}
+  .portal .gBar{grid-template-columns:auto 1fr}
+  .portal .hand{grid-template-columns:repeat(10,min(6.1vw,12.6dvh,80px))}
+  .portal .gBtn .dk{font-size:11px}
+}
+/* wide but below the desktop size: Turns opens as a panel, as on phones */
+@media (min-width:700px) and (max-width:979px) and (max-height:760px){
+  .portal .playDock{padding-bottom:20px}
+}
