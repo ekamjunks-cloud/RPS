@@ -7,6 +7,7 @@
 import { ScheduleAt, Timestamp, Identity } from 'spacetimedb';
 import { schema, table, t, SenderError, type InferSchema, type ReducerCtx } from 'spacetimedb/server';
 import { config } from './config';
+import { badName } from './names';
 import {
   ITEM, ITEMS, itemOf, REACTIONS, PHRASES, REACTION_SLOTS, PHRASE_SLOTS, DEFAULT_REACTIONS, DEFAULT_PHRASES,
   COINS, COIN_MULT, BIG_ACHIEVEMENTS, FOR_SALE, XP, XP_MULT, K_STEPS, RANK_LINES, type ItemKind,
@@ -1254,6 +1255,7 @@ export const claimName = spacetimedb.reducer({ name: t.string() }, (ctx, { name 
   if (config.firebaseProjectId && !isGoogle(ctx)) throw new SenderError('Sign in first');
   name = name.trim();
   if (!/^[A-Za-z0-9_]{3,16}$/.test(name)) throw new SenderError('Username: 3–16 letters, numbers or _');
+  if (badName(name)) throw new SenderError("That name isn't allowed. Please choose another.");
   const key = name.toLowerCase();
   if (/^guest_/.test(key) || /_bot$/.test(key) || ctx.db.player.nameKey.find(key)) throw new SenderError('Username taken');
   ctx.db.player.identity.update({ ...p, name, nameKey: key, isGuest: false });

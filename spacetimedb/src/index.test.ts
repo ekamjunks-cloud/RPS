@@ -112,6 +112,7 @@ describe('guests and the tutorial', () => {
     expect(a.me()).toMatchObject({ name: 'Alice_1', isGuest: false, wins: before.wins, losses: before.losses, practiceDone: true });
     expect(() => b.call(mod.claimName, { name: 'ALICE_1' })).toThrow('Username taken');
     expect(() => b.call(mod.claimName, { name: 'x' })).toThrow('Username:');
+    expect(() => b.call(mod.claimName, { name: 'Sh1t_Head' })).toThrow("isn't allowed");
     expect(() => b.call(mod.claimName, { name: 'Guest_12345' })).toThrow('Username taken');
     expect(() => a.call(mod.claimName, { name: 'another' })).toThrow('already have an account');
   });
